@@ -1,9 +1,7 @@
 import { Component, ErrorInfo, ReactNode, useEffect, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import { AuctionRoomView } from './components/AuctionRoomView';
 import { LobbyView } from './components/LobbyView';
-import { AuthErrorDetails, auth, formatFirebaseAuthError, googleProvider } from './firebase';
-import { saveDisplayName } from './lib/auctionActions';
+import { getPlayerUid, resetSessionIdentity, setActivePlayerUid } from './lib/auctionActions';
 import { TeamCode } from './types/auction';
 
 interface ErrorBoundaryState {
@@ -54,31 +52,13 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryS
 }
 
 export default function App() {
-  const [user, setUser] = useState<User | null>(null);
-  const [authReady, setAuthReady] = useState(false);
-  const [authError, setAuthError] = useState<AuthErrorDetails | null>(null);
-  const [signingIn, setSigningIn] = useState(false);
-
+  const [playerUid, setPlayerUid] = useState<string>(() => getPlayerUid());
   const [activeRoomCode, setActiveRoomCode] = useState<string | null>(() => {
     const params = new URLSearchParams(window.location.search);
     const code = params.get('room');
     return code ? code.trim().toUpperCase() : null;
   });
   const [selectedTeam, setSelectedTeam] = useState<TeamCode | undefined>(undefined);
-
-  useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (fbUser) => {
-      setUser(fbUser);
-      setAuthReady(true);
-      if (fbUser) {
-        setAuthError(null);
-      }
-      if (fbUser?.displayName) {
-        saveDisplayName(fbUser.displayName);
-      }
-    });
-    return () => unsub();
-  }, []);
 
   useEffect(() => {
     const handlePop = () => {
@@ -90,23 +70,20 @@ export default function App() {
     return () => window.removeEventListener('popstate', handlePop);
   }, []);
 
-  const handleSignIn = async () => {
-    setSigningIn(true);
-    setAuthError(null);
-    try {
-      await signInWithPopup(auth, googleProvider);
-    } catch (err) {
-      setAuthError(formatFirebaseAuthError(err));
-    } finally {
-      setSigningIn(false);
+  const handleActivatePlayerUid = (uid: string) => {
+    setActivePlayerUid(uid);
+    setPlayerUid(uid);
+  };
+
+  const handleResetPlayerIdentity = () => {
+    const freshUid = resetSessionIdentity();
+    setPlayerUid(freshUid);
+  };
+
+  const handleEnterRoom = (code: string, teamCode: TeamCode, restoredUid?: string) => {
+    if (restoredUid) {
+      handleActivatePlayerUid(restoredUid);
     }
-  };
-
-  const handleSignOut = async () => {
-    await signOut(auth);
-  };
-
-  const handleEnterRoom = (code: string, teamCode: TeamCode) => {
     const upper = code.toUpperCase();
     setSelectedTeam(teamCode);
     setActiveRoomCode(upper);
@@ -128,25 +105,16 @@ export default function App() {
         <AuctionRoomView
           roomCode={activeRoomCode}
           initialTeamCode={selectedTeam}
-          user={user}
-          authReady={authReady}
-          signingIn={signingIn}
-          authError={authError}
-          onClearAuthError={() => setAuthError(null)}
-          onSignIn={handleSignIn}
+          playerUid={playerUid}
+          onActivatePlayerUid={handleActivatePlayerUid}
           onEnterRoom={handleEnterRoom}
           onLeaveRoom={handleLeaveRoom}
         />
       ) : (
         <LobbyView
           initialRoomCode={activeRoomCode}
-          user={user}
-          authReady={authReady}
-          signingIn={signingIn}
-          authError={authError}
-          onClearAuthError={() => setAuthError(null)}
-          onSignIn={handleSignIn}
-          onSignOut={handleSignOut}
+          playerUid={playerUid}
+          onResetPlayerIdentity={handleResetPlayerIdentity}
           onEnterRoom={handleEnterRoom}
         />
       )}

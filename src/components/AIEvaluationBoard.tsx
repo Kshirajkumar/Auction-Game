@@ -22,7 +22,7 @@ interface AIEvaluationBoardProps {
   players: RoomPlayer[];
   myParticipant: RoomParticipant | undefined;
   isHost: boolean;
-  onEnterRoom: (code: string, teamCode: TeamCode) => void;
+  onEnterRoom: (code: string, teamCode: TeamCode, restoredUid?: string) => void;
   onLeaveRoom: () => void;
 }
 
@@ -55,9 +55,10 @@ export function AIEvaluationBoard({
         teamCode: created.teamCode,
         mode: room.mode,
         displayName: hostName,
+        playerId: created.playerUid,
         lastVisitedAt: new Date().toISOString(),
       });
-      onEnterRoom(created.code, created.teamCode);
+      onEnterRoom(created.code, created.teamCode, created.playerUid);
     } catch (err) {
       setRematchError(err instanceof Error ? err.message : 'Unable to start rematch room');
     } finally {

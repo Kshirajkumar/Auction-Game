@@ -16,9 +16,9 @@ import {
   Wand2,
 } from 'lucide-react';
 import { FRANCHISE_MAP, TACTICAL_TAGS } from '../data/iplData';
-import { auth } from '../firebase';
 import {
   formatLakhs,
+  getPlayerUid,
   resetAuctionRoom,
   submitPlayingXi,
   unlockPlayingXi,
@@ -288,16 +288,13 @@ export function PlayingXIBuilder({
     setEvaluating(true);
     setErrorMsg(null);
     try {
-      const token = await auth.currentUser?.getIdToken();
-      if (!token) throw new Error('Please sign in again to run AI evaluation.');
-
+      const hostUid = getPlayerUid();
       const res = await fetch('/api/ai/evaluate-teams', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ roomId: room.id }),
+        body: JSON.stringify({ roomId: room.id, hostUid }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'AI evaluation failed');

@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { User } from 'firebase/auth';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   ArrowLeft,
@@ -9,18 +8,16 @@ import {
   Globe,
   Hash,
   Lock,
-  LogIn,
-  LogOut,
   Play,
   RefreshCw,
   ShieldCheck,
   Trash2,
   Trophy,
+  User as UserIcon,
   Users,
   X,
 } from 'lucide-react';
 import { FRANCHISES, FRANCHISE_MAP } from '../data/iplData';
-import { AuthErrorDetails } from '../firebase';
 import {
   createAuctionRoom,
   fetchPublicRooms,
@@ -32,32 +29,21 @@ import {
   saveRoomRef,
 } from '../lib/auctionActions';
 import { AuctionRoom, RoomMode, RoomVisibility, SavedRoomRef, TeamCode } from '../types/auction';
-import { AuthErrorCard } from './AuthErrorCard';
 import { FranchiseBadge } from './FranchiseBadge';
 
 interface LobbyViewProps {
   initialRoomCode?: string | null;
-  user: User | null;
-  authReady: boolean;
-  signingIn: boolean;
-  authError: AuthErrorDetails | null;
-  onClearAuthError: () => void;
-  onSignIn: () => Promise<void>;
-  onSignOut: () => Promise<void>;
-  onEnterRoom: (roomCode: string, teamCode: TeamCode) => void;
+  playerUid: string;
+  onResetPlayerIdentity: () => void;
+  onEnterRoom: (roomCode: string, teamCode: TeamCode, restoredUid?: string) => void;
 }
 
 type PublicRoomSummary = AuctionRoom & { humanCount: number; isMember: boolean };
 
 export function LobbyView({
   initialRoomCode,
-  user,
-  authReady,
-  signingIn,
-  authError,
-  onClearAuthError,
-  onSignIn,
-  onSignOut,
+  playerUid,
+  onResetPlayerIdentity,
   onEnterRoom,
 }: LobbyViewProps) {
   const [activeTab, setActiveTab] = useState<'new' | 'my_rooms'>('new');
@@ -82,18 +68,11 @@ export function LobbyView({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (user?.displayName && !displayName.trim()) {
-      setDisplayName(user.displayName.slice(0, 28));
-    }
-  }, [user?.displayName]);
-
   const loadPublicRooms = async () => {
-    if (!user) return;
     setLoadingRooms(true);
     setLiveRoomsError(null);
     try {
-      const rooms = await fetchPublicRooms(user.uid);
+      const rooms = await fetchPublicRooms(playerUid);
       setLiveRooms(rooms);
     } catch (err) {
       setLiveRoomsError(err instanceof Error ? err.message : 'Could not fetch live public rooms.');
@@ -103,17 +82,13 @@ export function LobbyView({
   };
 
   useEffect(() => {
-    if (authReady && user) {
-      loadPublicRooms();
-    } else {
-      setLiveRooms([]);
-    }
-  }, [authReady, user?.uid]);
+    loadPublicRooms();
+  }, [playerUid]);
 
   const validateName = () => {
     const clean = displayName.trim();
     if (!clean) {
-      setErrorMsg('Enter your owner name to continue.');
+      setErrorMsg('Enter your player name to continue.');
       return null;
     }
     saveDisplayName(clean);
@@ -122,10 +97,6 @@ export function LobbyView({
   };
 
   const handleJoinByCode = async (code: string, team: TeamCode) => {
-    if (!user) {
-      await onSignIn();
-      return;
-    }
     const cleanName = validateName();
     if (!cleanName) return;
 
@@ -143,10 +114,11 @@ export function LobbyView({
         teamCode: res.teamCode,
         mode: 'mega',
         displayName: cleanName,
+        playerId: res.playerUid,
         lastVisitedAt: new Date().toISOString(),
       });
       setMyRooms(getSavedRooms());
-      onEnterRoom(res.code, res.teamCode);
+      onEnterRoom(res.code, res.teamCode, res.playerUid);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to join room');
     } finally {
@@ -164,10 +136,6 @@ export function LobbyView({
   };
 
   const handleLaunchRoom = async () => {
-    if (!user) {
-      await onSignIn();
-      return;
-    }
     const cleanName = validateName();
     if (!cleanName) return;
 
@@ -189,10 +157,11 @@ export function LobbyView({
               teamCode: joined.teamCode,
               mode: candidate.mode,
               displayName: cleanName,
+              playerId: joined.playerUid,
               lastVisitedAt: new Date().toISOString(),
             });
             setMyRooms(getSavedRooms());
-            onEnterRoom(joined.code, joined.teamCode);
+            onEnterRoom(joined.code, joined.teamCode, joined.playerUid);
             return;
           } catch {
             // If selected team is taken in that room, fall through and host a fresh room
@@ -215,10 +184,11 @@ export function LobbyView({
         teamCode: created.teamCode,
         mode,
         displayName: cleanName,
+        playerId: created.playerUid,
         lastVisitedAt: new Date().toISOString(),
       });
       setMyRooms(getSavedRooms());
-      onEnterRoom(created.code, created.teamCode);
+      onEnterRoom(created.code, created.teamCode, created.playerUid);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to create room');
     } finally {
@@ -250,7 +220,7 @@ export function LobbyView({
             <button
               type="button"
               onClick={() => {
-                if (user) loadPublicRooms();
+                loadPublicRooms();
                 setShowLiveModal(true);
               }}
               className="hover:text-white transition-colors whitespace-nowrap shrink-0"
@@ -263,7 +233,7 @@ export function LobbyView({
             <button
               type="button"
               onClick={() => {
-                if (user) loadPublicRooms();
+                loadPublicRooms();
                 setShowLiveModal(true);
               }}
               className="md:hidden px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-[#181F30] border border-white/10 text-[#9AA6BA] hover:text-white whitespace-nowrap"
@@ -271,31 +241,25 @@ export function LobbyView({
               Rooms
             </button>
 
-            {user ? (
-              <div className="flex items-center gap-2">
-                <span className="hidden sm:inline text-xs text-[#9AA6BA] max-w-[140px] truncate">
-                  {user.displayName || user.email}
-                </span>
-                <button
-                  type="button"
-                  onClick={onSignOut}
-                  className="px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-lg text-[11px] sm:text-xs font-medium bg-[#181F30] border border-white/10 text-[#9AA6BA] hover:text-white transition-colors flex items-center gap-1.5 whitespace-nowrap"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Sign Out</span>
-                </button>
-              </div>
-            ) : (
+            {displayName.trim() ? (
               <button
                 type="button"
-                disabled={!authReady || signingIn}
-                onClick={onSignIn}
-                className="px-3 sm:px-4 py-1.5 sm:py-2 rounded-lg text-[11px] sm:text-xs font-semibold bg-[#F5B82E] text-[#080B11] hover:bg-[#f7c54f] transition-colors flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+                onClick={() => {
+                  onResetPlayerIdentity();
+                  setDisplayName('');
+                  setStep(1);
+                }}
+                className="px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-medium bg-[#181F30] border border-white/10 text-white hover:border-[#F5B82E]/40 transition-colors flex items-center gap-1.5 whitespace-nowrap"
+                title="Switch player name"
               >
-                <LogIn className="w-3.5 h-3.5 shrink-0" />
-                <span className="sm:hidden">{signingIn ? 'Signing in...' : 'Sign In'}</span>
-                <span className="hidden sm:inline">{signingIn ? 'Signing in...' : 'Sign In with Google'}</span>
+                <UserIcon className="w-3.5 h-3.5 text-[#F5B82E] shrink-0" />
+                <span className="max-w-[96px] sm:max-w-[140px] truncate">{displayName.trim()}</span>
+                <span className="text-[10px] text-[#8E9BB0] hidden sm:inline">· Change</span>
               </button>
+            ) : (
+              <span className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 whitespace-nowrap">
+                Instant Play
+              </span>
             )}
           </div>
         </div>
@@ -391,8 +355,6 @@ export function LobbyView({
               </div>
 
               <div className="p-4 sm:p-6 space-y-4">
-                {authError && <AuthErrorCard error={authError} onDismiss={onClearAuthError} />}
-
                 {errorMsg && (
                   <div className="rounded-xl bg-red-500/10 border border-red-500/30 px-3.5 py-3 text-xs text-red-200 flex items-start justify-between gap-3">
                     <span>{errorMsg}</span>
@@ -402,34 +364,11 @@ export function LobbyView({
                   </div>
                 )}
 
-                {!authReady ? (
-                  <div className="py-12 text-center text-xs text-[#8E9BB0]">Connecting to Auction Arena...</div>
-                ) : !user ? (
-                  <div className="py-6 sm:py-8 text-center space-y-4">
-                    <div className="w-12 h-12 mx-auto rounded-2xl bg-[#F5B82E]/15 border border-[#F5B82E]/30 flex items-center justify-center text-[#F5B82E]">
-                      <ShieldCheck className="w-6 h-6" />
-                    </div>
-                    <div className="space-y-1.5">
-                      <h3 className="font-display text-2xl font-bold text-white">Sign In to Enter the Arena</h3>
-                      <p className="text-xs text-[#8E9BB0] max-w-sm mx-auto leading-relaxed">
-                        Sign in with Google to host live IPL auction rooms, claim a franchise seat, and unlock synchronized bidding and AI judging.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={signingIn}
-                      onClick={onSignIn}
-                      className="w-full max-w-xs mx-auto h-12 rounded-xl bg-[#F5B82E] text-[#080B11] font-semibold text-sm flex items-center justify-center gap-2 hover:bg-[#f7c54f] transition-colors disabled:opacity-50"
-                    >
-                      <LogIn className="w-4 h-4" />
-                      {signingIn ? 'Opening Google Sign-In...' : 'Continue with Google'}
-                    </button>
-                  </div>
-                ) : activeTab === 'my_rooms' ? (
+                {activeTab === 'my_rooms' ? (
                   <div className="space-y-3">
                     {myRooms.length === 0 ? (
                       <div className="text-center py-10 text-sm text-[#8E9BB0]">
-                        You haven&apos;t joined any rooms yet. Start a new game or enter a room code.
+                        You haven&apos;t joined any rooms yet. Enter your name to create a room or join with a code.
                       </div>
                     ) : (
                       myRooms.map((rm) => (
@@ -452,7 +391,11 @@ export function LobbyView({
                           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                             <button
                               type="button"
-                              onClick={() => onEnterRoom(rm.code, rm.teamCode)}
+                              onClick={() => {
+                                saveDisplayName(rm.displayName);
+                                setDisplayName(rm.displayName);
+                                onEnterRoom(rm.code, rm.teamCode, rm.playerId);
+                              }}
                               className="px-3 sm:px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#F5B82E] text-[#080B11] hover:bg-[#f7c54f] transition-colors whitespace-nowrap"
                             >
                               Rejoin
@@ -959,16 +902,14 @@ export function LobbyView({
                 <p className="text-xs text-[#8E9BB0]">Jump into an open auction room as {selectedFranchise.city}</p>
               </div>
               <div className="flex items-center gap-2">
-                {user && (
-                  <button
-                    type="button"
-                    onClick={loadPublicRooms}
-                    className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg text-[#8E9BB0] hover:text-white hover:bg-white/5"
-                    aria-label="Refresh public rooms"
-                  >
-                    <RefreshCw className={`w-4 h-4 ${loadingRooms ? 'animate-spin' : ''}`} />
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={loadPublicRooms}
+                  className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg text-[#8E9BB0] hover:text-white hover:bg-white/5"
+                  aria-label="Refresh public rooms"
+                >
+                  <RefreshCw className={`w-4 h-4 ${loadingRooms ? 'animate-spin' : ''}`} />
+                </button>
                 <button
                   type="button"
                   onClick={() => setShowLiveModal(false)}
@@ -981,18 +922,23 @@ export function LobbyView({
             </div>
 
             <div className="p-4 sm:p-5 overflow-y-auto space-y-3">
-              {!user ? (
-                <div className="text-center py-8 space-y-3">
-                  <div className="text-xs text-[#8E9BB0]">Sign in with Google to browse and join live rooms.</div>
-                  <button
-                    type="button"
-                    onClick={onSignIn}
-                    className="px-4 py-2 rounded-lg bg-[#F5B82E] text-[#080B11] text-xs font-semibold"
-                  >
-                    Sign In with Google
-                  </button>
+              {!displayName.trim() && (
+                <div className="rounded-xl bg-[#0C1019] border border-[#F5B82E]/30 p-3 space-y-1.5">
+                  <label className="block text-[11px] font-medium text-[#F5B82E]">
+                    Enter your player name first to join a room
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={28}
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    placeholder="Your name (e.g. Kshiraj)"
+                    className="w-full h-10 px-3 rounded-lg bg-[#080B11] border border-white/12 text-xs text-white placeholder-[#5B677D] focus:outline-none focus:border-[#F5B82E]"
+                  />
                 </div>
-              ) : liveRoomsError ? (
+              )}
+
+              {liveRoomsError ? (
                 <div className="rounded-xl bg-red-500/10 border border-red-500/30 p-3 text-xs text-red-200 text-center">
                   {liveRoomsError}
                 </div>
@@ -1022,7 +968,7 @@ export function LobbyView({
 
                     <button
                       type="button"
-                      disabled={submitting}
+                      disabled={submitting || !displayName.trim()}
                       onClick={() => {
                         setShowLiveModal(false);
                         handleJoinByCode(room.code, selectedTeam);

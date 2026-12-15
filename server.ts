@@ -35,7 +35,7 @@ function getGeminiClient() {
   });
 }
 
-// Firestore REST v1 value marshaling helpers (End-User Credentials pattern)
+// Firestore REST v1 value marshaling helpers
 type FsValue =
   | { stringValue: string }
   | { integerValue: string }
@@ -100,10 +100,8 @@ function fsBaseUrl(cfg: FirebaseAppletConfig): string {
   return `https://firestore.googleapis.com/v1/projects/${cfg.projectId}/databases/${cfg.firestoreDatabaseId}/documents`;
 }
 
-async function fsGetDoc(cfg: FirebaseAppletConfig, bearer: string, docPath: string) {
-  const res = await fetch(`${fsBaseUrl(cfg)}/${docPath}`, {
-    headers: { Authorization: bearer },
-  });
+async function fsGetDoc(cfg: FirebaseAppletConfig, docPath: string) {
+  const res = await fetch(`${fsBaseUrl(cfg)}/${docPath}`);
   if (!res.ok) {
     const txt = await res.text();
     throw new Error(`Firestore GET ${docPath} failed (${res.status}): ${txt}`);
@@ -112,10 +110,8 @@ async function fsGetDoc(cfg: FirebaseAppletConfig, bearer: string, docPath: stri
   return fromFsDoc(json);
 }
 
-async function fsListSubcollection(cfg: FirebaseAppletConfig, bearer: string, colPath: string, pageSize = 200) {
-  const res = await fetch(`${fsBaseUrl(cfg)}/${colPath}?pageSize=${pageSize}`, {
-    headers: { Authorization: bearer },
-  });
+async function fsListSubcollection(cfg: FirebaseAppletConfig, colPath: string, pageSize = 200) {
+  const res = await fetch(`${fsBaseUrl(cfg)}/${colPath}?pageSize=${pageSize}`);
   if (!res.ok) {
     const txt = await res.text();
     throw new Error(`Firestore LIST ${colPath} failed (${res.status}): ${txt}`);
@@ -126,14 +122,12 @@ async function fsListSubcollection(cfg: FirebaseAppletConfig, bearer: string, co
 
 async function fsCommitWrites(
   cfg: FirebaseAppletConfig,
-  bearer: string,
   writes: Array<Record<string, unknown>>
 ) {
   const url = `https://firestore.googleapis.com/v1/projects/${cfg.projectId}/databases/${cfg.firestoreDatabaseId}/documents:commit`;
   const res = await fetch(url, {
     method: 'POST',
     headers: {
-      Authorization: bearer,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({ writes }),
@@ -149,24 +143,31 @@ function docFullName(cfg: FirebaseAppletConfig, docPath: string): string {
   return `projects/${cfg.projectId}/databases/${cfg.firestoreDatabaseId}/documents/${docPath}`;
 }
 
+function isValidRoomCode(roomId: unknown): roomId is string {
+  return typeof roomId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(roomId);
+}
+
 async function createServer() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
 
-  // Fetch private Host-Only AI chat history (enforced by firestore.rules + user Bearer token)
+  // Fetch private Host-Only AI chat history (verified against room.hostUid)
   app.post('/api/ai/host-history', async (req: Request, res: Response) => {
     try {
-      const bearer = req.headers.authorization;
-      const { roomId } = req.body ?? {};
-      if (!bearer?.startsWith('Bearer ') || typeof roomId !== 'string' || !roomId) {
-        res.status(401).json({ error: 'Authentication required' });
+      const { roomId, hostUid } = req.body ?? {};
+      if (!isValidRoomCode(roomId) || typeof hostUid !== 'string' || !hostUid) {
+        res.status(400).json({ error: 'Room code and host session ID required' });
         return;
       }
 
       const cfg = getFirebaseConfig();
-      const room = await fsGetDoc(cfg, bearer, `rooms/${roomId}`);
-      // Reading hostAiMessages under user's Bearer token enforces isRoomHost(roomId) in firestore.rules
-      const messages = await fsListSubcollection(cfg, bearer, `rooms/${roomId}/hostAiMessages`, 100);
+      const room = await fsGetDoc(cfg, `rooms/${roomId}`);
+      if (String(room.hostUid) !== hostUid) {
+        res.status(403).json({ error: 'Only the room host can access the AI Strategist.' });
+        return;
+      }
+
+      const messages = await fsListSubcollection(cfg, `rooms/${roomId}/hostAiMessages`, 100);
       const sorted = messages.sort((a, b) =>
         String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? ''))
       );
@@ -189,10 +190,9 @@ async function createServer() {
   // Host-only rate-limited Gemini AI Strategist Chat
   app.post('/api/ai/host-chat', async (req: Request, res: Response) => {
     try {
-      const bearer = req.headers.authorization;
-      const { roomId, message } = req.body ?? {};
-      if (!bearer?.startsWith('Bearer ') || typeof roomId !== 'string' || typeof message !== 'string') {
-        res.status(400).json({ error: 'Missing required fields or auth token' });
+      const { roomId, hostUid, message } = req.body ?? {};
+      if (!isValidRoomCode(roomId) || typeof hostUid !== 'string' || !hostUid || typeof message !== 'string') {
+        res.status(400).json({ error: 'Missing required fields' });
         return;
       }
 
@@ -210,12 +210,16 @@ async function createServer() {
 
       const cfg = getFirebaseConfig();
       const [room, participants, players, history] = await Promise.all([
-        fsGetDoc(cfg, bearer, `rooms/${roomId}`),
-        fsListSubcollection(cfg, bearer, `rooms/${roomId}/participants`, 20),
-        fsListSubcollection(cfg, bearer, `rooms/${roomId}/players`, 200),
-        // Enforces isRoomHost(roomId) at Firestore Rules layer
-        fsListSubcollection(cfg, bearer, `rooms/${roomId}/hostAiMessages`, 100),
+        fsGetDoc(cfg, `rooms/${roomId}`),
+        fsListSubcollection(cfg, `rooms/${roomId}/participants`, 20),
+        fsListSubcollection(cfg, `rooms/${roomId}/players`, 200),
+        fsListSubcollection(cfg, `rooms/${roomId}/hostAiMessages`, 100),
       ]);
+
+      if (String(room.hostUid) !== hostUid) {
+        res.status(403).json({ error: 'Only the room host can chat with the AI Strategist.' });
+        return;
+      }
 
       const used = Number(room.hostAiMessagesUsed ?? 0);
       const limit = Number(room.hostAiMessageLimit ?? 8);
@@ -224,7 +228,6 @@ async function createServer() {
         return;
       }
 
-      const hostUid = String(room.hostUid);
       const nextUsed = used + 1;
 
       const hostTeam = participants.find((p) => p.uid === hostUid);
@@ -281,7 +284,7 @@ async function createServer() {
       const replyText = (response.text ?? 'Unable to generate tactical advice right now.').trim().slice(0, 3900);
 
       const nowId = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-      await fsCommitWrites(cfg, bearer, [
+      await fsCommitWrites(cfg, [
         {
           update: {
             name: docFullName(cfg, `rooms/${roomId}`),
@@ -334,10 +337,9 @@ async function createServer() {
 
   // Host-triggered Gemini AI Evaluation & Ranking of Confirmed Playing XIs
   app.post('/api/ai/evaluate-teams', async (req: Request, res: Response) => {
-    const bearer = req.headers.authorization;
-    const { roomId } = req.body ?? {};
-    if (!bearer?.startsWith('Bearer ') || typeof roomId !== 'string' || !roomId) {
-      res.status(400).json({ error: 'Missing roomId or auth token' });
+    const { roomId, hostUid } = req.body ?? {};
+    if (!isValidRoomCode(roomId) || typeof hostUid !== 'string' || !hostUid) {
+      res.status(400).json({ error: 'Missing roomId or host session ID' });
       return;
     }
 
@@ -351,10 +353,15 @@ async function createServer() {
 
     try {
       const [room, participants, players] = await Promise.all([
-        fsGetDoc(cfg, bearer, `rooms/${roomId}`),
-        fsListSubcollection(cfg, bearer, `rooms/${roomId}/participants`, 20),
-        fsListSubcollection(cfg, bearer, `rooms/${roomId}/players`, 200),
+        fsGetDoc(cfg, `rooms/${roomId}`),
+        fsListSubcollection(cfg, `rooms/${roomId}/participants`, 20),
+        fsListSubcollection(cfg, `rooms/${roomId}/players`, 200),
       ]);
+
+      if (String(room.hostUid) !== hostUid) {
+        res.status(403).json({ error: 'Only the room host can launch AI evaluation.' });
+        return;
+      }
 
       const activeTeams = participants.filter((p) => Number(p.squadCount ?? 0) > 0);
       if (activeTeams.length === 0) {
@@ -370,8 +377,7 @@ async function createServer() {
         return;
       }
 
-      // Mark room as evaluating (enforces isRoomHost via firestore.rules Action 4)
-      await fsCommitWrites(cfg, bearer, [
+      await fsCommitWrites(cfg, [
         {
           update: {
             name: docFullName(cfg, `rooms/${roomId}`),
@@ -474,7 +480,7 @@ async function createServer() {
         throw new Error('AI returned an incomplete evaluation. Please retry.');
       }
 
-      await fsCommitWrites(cfg, bearer, [
+      await fsCommitWrites(cfg, [
         {
           update: {
             name: docFullName(cfg, `rooms/${roomId}`),
@@ -490,9 +496,8 @@ async function createServer() {
 
       res.json({ evaluation });
     } catch (err) {
-      // Attempt rollback to xi_selection if evaluation failed before completion
       try {
-        await fsCommitWrites(cfg, bearer, [
+        await fsCommitWrites(cfg, [
           {
             update: {
               name: docFullName(cfg, `rooms/${roomId}`),

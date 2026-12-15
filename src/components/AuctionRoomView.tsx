@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { User } from 'firebase/auth';
 import { collection, doc, limit, onSnapshot, orderBy, query, Timestamp } from 'firebase/firestore';
 import { motion, AnimatePresence } from 'motion/react';
 import {
@@ -16,7 +15,6 @@ import {
   Globe,
   Home,
   ListFilter,
-  LogIn,
   Pause,
   Play,
   RotateCcw,
@@ -30,13 +28,14 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { FRANCHISES, FRANCHISE_MAP, ROLE_LABELS } from '../data/iplData';
-import { AuthErrorDetails, db, handleFirestoreError, OperationType } from '../firebase';
+import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   calcBidIncrementLabel,
   calcNextBidLakhs,
   finishAuctionToXi,
   formatLakhs,
   getSavedDisplayName,
+  getSavedRoomForCode,
   joinAuctionRoom,
   placeAuctionBid,
   resetAuctionRoom,
@@ -60,7 +59,6 @@ import {
   TeamCode,
 } from '../types/auction';
 import { AIEvaluationBoard } from './AIEvaluationBoard';
-import { AuthErrorCard } from './AuthErrorCard';
 import { FranchiseBadge } from './FranchiseBadge';
 import { HostAiScoutPanel } from './HostAiScoutPanel';
 import { PlayerPoolDrawer } from './PlayerPoolDrawer';
@@ -69,13 +67,9 @@ import { PlayingXIBuilder } from './PlayingXIBuilder';
 interface AuctionRoomViewProps {
   roomCode: string;
   initialTeamCode?: TeamCode;
-  user: User | null;
-  authReady: boolean;
-  signingIn: boolean;
-  authError: AuthErrorDetails | null;
-  onClearAuthError: () => void;
-  onSignIn: () => Promise<void>;
-  onEnterRoom: (code: string, teamCode: TeamCode) => void;
+  playerUid: string;
+  onActivatePlayerUid: (uid: string) => void;
+  onEnterRoom: (code: string, teamCode: TeamCode, restoredUid?: string) => void;
   onLeaveRoom: () => void;
 }
 
@@ -95,12 +89,8 @@ function tsToMs(ts: Timestamp | string | null | undefined): number {
 export function AuctionRoomView({
   roomCode,
   initialTeamCode,
-  user,
-  authReady,
-  signingIn,
-  authError,
-  onClearAuthError,
-  onSignIn,
+  playerUid,
+  onActivatePlayerUid,
   onEnterRoom,
   onLeaveRoom,
 }: AuctionRoomViewProps) {
@@ -144,15 +134,8 @@ export function AuctionRoomView({
   const initialEventsLoadedRef = useRef(false);
   const seenBidEventIdsRef = useRef<Set<string>>(new Set());
 
-  useEffect(() => {
-    if (user?.displayName && !joinName.trim()) {
-      setJoinName(user.displayName.slice(0, 28));
-    }
-  }, [user?.displayName]);
-
   // Firestore Real-Time Room Document Subscription
   useEffect(() => {
-    if (!authReady || !user) return;
     setLoading(true);
     setErrorMsg(null);
 
@@ -178,11 +161,11 @@ export function AuctionRoomView({
     );
 
     return () => unsubRoom();
-  }, [authReady, user?.uid, upperCode]);
+  }, [upperCode]);
 
   // Subcollection Real-Time Subscriptions
   useEffect(() => {
-    if (!authReady || !user || !room?.id) return;
+    if (!room?.id) return;
 
     const unsubParticipants = onSnapshot(
       query(collection(db, 'rooms', room.id, 'participants'), limit(12)),
@@ -192,7 +175,7 @@ export function AuctionRoomView({
           .sort((a, b) => tsToMs(a.joinedAt) - tsToMs(b.joinedAt));
         setParticipants(list);
 
-        const mine = list.find((p) => p.uid === user.uid && !p.isBot);
+        const mine = list.find((p) => p.uid === playerUid && !p.isBot);
         if (mine) {
           setExpandedSquads((prev) => (mine.teamCode in prev ? prev : { ...prev, [mine.teamCode]: true }));
           saveRoomRef({
@@ -200,6 +183,7 @@ export function AuctionRoomView({
             teamCode: mine.teamCode,
             mode: room.mode,
             displayName: mine.displayName,
+            playerId: playerUid,
             lastVisitedAt: new Date().toISOString(),
           });
         } else {
@@ -267,14 +251,14 @@ export function AuctionRoomView({
       unsubEvents();
       unsubChat();
     };
-  }, [authReady, user?.uid, room?.id]);
+  }, [playerUid, room?.id]);
 
   const myParticipant = useMemo(
-    () => participants.find((p) => p.uid === user?.uid && !p.isBot),
-    [participants, user?.uid]
+    () => participants.find((p) => p.uid === playerUid && !p.isBot),
+    [participants, playerUid]
   );
 
-  const isHost = Boolean(room && user && room.hostUid === user.uid);
+  const isHost = Boolean(room && room.hostUid === playerUid);
 
   const currentLot = useMemo(
     () => (room?.currentLotId ? players.find((p) => p.playerKey === room.currentLotId) ?? null : null),
@@ -375,10 +359,18 @@ export function AuctionRoomView({
     setJoining(true);
     setActionError(null);
     try {
-      await joinAuctionRoom({
+      const joined = await joinAuctionRoom({
         roomCode: room.code,
         displayName: clean,
         teamCode: joinTeam,
+      });
+      saveRoomRef({
+        code: joined.code,
+        teamCode: joined.teamCode,
+        mode: room.mode,
+        displayName: clean,
+        playerId: joined.playerUid,
+        lastVisitedAt: new Date().toISOString(),
       });
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Unable to join team');
@@ -481,7 +473,7 @@ export function AuctionRoomView({
 
   const handleSendChat = async (content: string, msgType: 'text' | 'reaction' = 'text') => {
     if (!room || !content.trim()) return;
-    const senderName = myParticipant?.displayName || joinName || user?.displayName || 'Spectator';
+    const senderName = myParticipant?.displayName || joinName || 'Spectator';
     const teamCode = myParticipant?.teamCode || null;
     if (msgType === 'text') setChatInput('');
     try {
@@ -542,47 +534,6 @@ export function AuctionRoomView({
     ];
     return merged.sort((a, b) => a.ms - b.ms);
   }, [events, chatMessages]);
-
-  if (!authReady) {
-    return (
-      <div className="min-h-[100dvh] stadium-backdrop flex items-center justify-center p-6">
-        <div className="text-sm text-[#8E9BB0]">Verifying session...</div>
-      </div>
-    );
-  }
-
-  if (!user) {
-    return (
-      <div className="min-h-[100dvh] stadium-backdrop flex items-center justify-center p-4 sm:p-6">
-        <div className="max-w-md w-full rounded-2xl bg-[#111622] border border-white/10 p-5 sm:p-8 text-center space-y-4 shadow-2xl">
-          <div className="text-xs font-mono-tabular font-semibold text-[#F5B82E]">ROOM {upperCode}</div>
-          <h2 className="font-display text-2xl sm:text-3xl font-bold text-white">Sign In to Join Auction</h2>
-          <p className="text-xs text-[#8E9BB0] leading-relaxed">
-            Sign in with your Google account to enter room <strong className="text-white">{upperCode}</strong>, claim an IPL franchise seat, and bid live.
-          </p>
-          {authError && <AuthErrorCard error={authError} onDismiss={onClearAuthError} />}
-          <div className="space-y-2.5 pt-2">
-            <button
-              type="button"
-              disabled={signingIn}
-              onClick={onSignIn}
-              className="w-full h-11 rounded-xl bg-[#F5B82E] text-[#080B11] text-xs font-bold flex items-center justify-center gap-2 hover:bg-[#f7c54f] disabled:opacity-50"
-            >
-              <LogIn className="w-4 h-4" />
-              {signingIn ? 'Opening Google Sign-In...' : 'Sign In with Google'}
-            </button>
-            <button
-              type="button"
-              onClick={onLeaveRoom}
-              className="w-full h-10 rounded-xl bg-[#181F30] text-xs font-medium text-[#8E9BB0] hover:text-white"
-            >
-              Back to Lobby
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   if (loading) {
     return (
@@ -719,51 +670,73 @@ export function AuctionRoomView({
           </div>
         )}
 
-        {/* Inline Team Claim Prompt if User Opened a Shared Link Without a Seat */}
-        {!myParticipant && (room.status === 'waiting' || room.status === 'live' || room.status === 'paused') && (
-          <div className="rounded-2xl bg-[#111622] border border-[#F5B82E]/35 p-4 sm:p-5 space-y-3 sm:space-y-4">
-            <div>
-              <h3 className="text-sm font-semibold text-white">Join Room {room.code} as an Owner</h3>
-              <p className="text-xs text-[#8E9BB0]">
-                Enter your name and claim an open or bot franchise seat to start bidding.
-              </p>
-            </div>
+        {/* Inline Team Claim Prompt if User Opened a Shared Link Without an Active Session Seat */}
+        {!myParticipant && (room.status === 'waiting' || room.status === 'live' || room.status === 'paused') && (() => {
+          const savedSeat = getSavedRoomForCode(room.code);
+          const matchingSaved = savedSeat?.playerId
+            ? participants.find((p) => p.uid === savedSeat.playerId && !p.isBot)
+            : undefined;
+          return (
+            <div className="rounded-2xl bg-[#111622] border border-[#F5B82E]/35 p-4 sm:p-5 space-y-3 sm:space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-semibold text-white">Join Room {room.code} as an Owner</h3>
+                  <p className="text-xs text-[#8E9BB0]">
+                    Enter your name and claim an open or bot franchise seat to start bidding.
+                  </p>
+                </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 sm:gap-3">
-              <input
-                type="text"
-                maxLength={28}
-                value={joinName}
-                onChange={(e) => setJoinName(e.target.value)}
-                placeholder="Your owner name"
-                className="sm:col-span-4 h-10 px-3.5 rounded-xl bg-[#080B11] border border-white/12 text-xs text-white focus:outline-none focus:border-[#F5B82E]"
-              />
-              <select
-                value={joinTeam}
-                onChange={(e) => setJoinTeam(e.target.value as TeamCode)}
-                className="sm:col-span-5 h-10 px-3 rounded-xl bg-[#080B11] border border-white/12 text-xs text-white focus:outline-none focus:border-[#F5B82E]"
-              >
-                {FRANCHISES.map((f) => {
-                  const holder = participants.find((p) => p.teamCode === f.code);
-                  const takenByHuman = Boolean(holder && !holder.isBot);
-                  return (
-                    <option key={f.code} value={f.code} disabled={takenByHuman}>
-                      {f.name} {takenByHuman ? `(Taken by ${holder?.displayName})` : holder?.isBot ? '(Take over Bot)' : '(Open)'}
-                    </option>
-                  );
-                })}
-              </select>
-              <button
-                type="button"
-                disabled={joining}
-                onClick={handleJoinFromInvite}
-                className="sm:col-span-3 h-10 rounded-xl bg-[#F5B82E] text-[#080B11] font-semibold text-xs hover:bg-[#f7c54f] disabled:opacity-50"
-              >
-                {joining ? 'Joining...' : 'Claim Franchise'}
-              </button>
+                {matchingSaved && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      saveDisplayName(matchingSaved.displayName);
+                      setJoinName(matchingSaved.displayName);
+                      onActivatePlayerUid(matchingSaved.uid);
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 transition-colors whitespace-nowrap"
+                  >
+                    Resume as {matchingSaved.displayName} ({matchingSaved.teamCode})
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 sm:gap-3">
+                <input
+                  type="text"
+                  maxLength={28}
+                  value={joinName}
+                  onChange={(e) => setJoinName(e.target.value)}
+                  placeholder="Your player name"
+                  className="sm:col-span-4 h-10 px-3.5 rounded-xl bg-[#080B11] border border-white/12 text-xs text-white focus:outline-none focus:border-[#F5B82E]"
+                />
+                <select
+                  value={joinTeam}
+                  onChange={(e) => setJoinTeam(e.target.value as TeamCode)}
+                  className="sm:col-span-5 h-10 px-3 rounded-xl bg-[#080B11] border border-white/12 text-xs text-white focus:outline-none focus:border-[#F5B82E]"
+                >
+                  {FRANCHISES.map((f) => {
+                    const holder = participants.find((p) => p.teamCode === f.code);
+                    const takenByHuman = Boolean(holder && !holder.isBot);
+                    return (
+                      <option key={f.code} value={f.code} disabled={takenByHuman}>
+                        {f.name} {takenByHuman ? `(Taken by ${holder?.displayName})` : holder?.isBot ? '(Take over Bot)' : '(Open)'}
+                      </option>
+                    );
+                  })}
+                </select>
+                <button
+                  type="button"
+                  disabled={joining}
+                  onClick={handleJoinFromInvite}
+                  className="sm:col-span-3 h-10 rounded-xl bg-[#F5B82E] text-[#080B11] font-semibold text-xs hover:bg-[#f7c54f] disabled:opacity-50"
+                >
+                  {joining ? 'Joining...' : 'Claim Franchise'}
+                </button>
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* PHASE ROUTER */}
         {room.status === 'xi_selection' ? (
@@ -790,7 +763,7 @@ export function AuctionRoomView({
             {participants.length > 0 && room.status !== 'waiting' && (
               <div className="hidden md:grid grid-cols-5 lg:grid-cols-10 gap-2">
                 {participants.map((p) => {
-                  const isMine = p.uid === user.uid && !p.isBot;
+                  const isMine = p.uid === playerUid && !p.isBot;
                   const isTop = room.currentBidderTeam === p.teamCode;
                   return (
                     <button
@@ -1416,7 +1389,7 @@ export function AuctionRoomView({
                                     {team.isHost && (
                                       <span className="text-[10px] font-bold text-purple-300">HOST</span>
                                     )}
-                                    {team.uid === user.uid && !team.isBot && (
+                                    {team.uid === playerUid && !team.isBot && (
                                       <span className="text-[10px] font-bold text-[#F5B82E]">YOU</span>
                                     )}
                                     {team.isBot && (

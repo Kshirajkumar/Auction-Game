@@ -215,5 +215,6 @@ export interface SavedRoomRef {
   teamCode: TeamCode;
   mode: RoomMode;
   displayName: string;
+  playerId?: string;
   lastVisitedAt: string;
 }

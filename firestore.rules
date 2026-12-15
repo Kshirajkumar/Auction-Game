@@ -14,16 +14,8 @@ service cloud.firestore {
     }
 
     // ------------------------------------------------------------------------
-    // GLOBAL HARDENED HELPERS
+    // GLOBAL HARDENED HELPERS (NO-LOGIN PLAYER SESSION MODE)
     // ------------------------------------------------------------------------
-    function isSignedIn() {
-      return request.auth != null;
-    }
-
-    function isVerified() {
-      return isSignedIn() && request.auth.token.email_verified == true;
-    }
-
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -46,17 +38,6 @@ service cloud.firestore {
 
     function getRoom(roomId) {
       return get(roomDocPath(roomId));
-    }
-
-    function isRoomHost(roomId) {
-      return isVerified() && roomExists(roomId) && getRoom(roomId).data.hostUid == request.auth.uid;
-    }
-
-    function isRoomMember(roomId) {
-      return isVerified() && roomExists(roomId) && (
-        getRoom(roomId).data.hostUid == request.auth.uid ||
-        request.auth.uid in getRoom(roomId).data.participantUids
-      );
     }
 
     // ------------------------------------------------------------------------
@@ -163,7 +144,7 @@ service cloud.firestore {
       data.keys().hasOnly(['roomId', 'eventType', 'uid', 'teamCode', 'actorName', 'playerName', 'amountLakhs', 'message', 'createdAt']) &&
       data.roomId is string && data.roomId == roomId &&
       data.eventType in ['bid', 'sold', 'unsold', 'system', 'xi_confirmed'] &&
-      data.uid is string && data.uid == request.auth.uid &&
+      data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
       data.message is string && data.message.size() >= 1 && data.message.size() <= 300 &&
       (!('teamCode' in data) || data.teamCode == null || (data.teamCode is string && data.teamCode.size() <= 10)) &&
       (!('actorName' in data) || data.actorName == null || (data.actorName is string && data.actorName.size() <= 40)) &&
@@ -176,7 +157,7 @@ service cloud.firestore {
       return data.keys().hasAll(['roomId', 'uid', 'senderName', 'content', 'msgType', 'createdAt']) &&
       data.keys().hasOnly(['roomId', 'uid', 'senderName', 'teamCode', 'content', 'msgType', 'createdAt']) &&
       data.roomId is string && data.roomId == roomId &&
-      data.uid is string && data.uid == request.auth.uid &&
+      data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
       data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 40 &&
       (!('teamCode' in data) || data.teamCode == null || (data.teamCode is string && data.teamCode.size() <= 10)) &&
       data.content is string && data.content.size() >= 1 && data.content.size() <= 260 &&
@@ -188,7 +169,7 @@ service cloud.firestore {
       return data.keys().hasAll(['roomId', 'uid', 'role', 'content', 'createdAt']) &&
       data.keys().hasOnly(['roomId', 'uid', 'role', 'content', 'createdAt']) &&
       data.roomId is string && data.roomId == roomId &&
-      data.uid is string && data.uid == request.auth.uid &&
+      data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
       data.role in ['user', 'assistant'] &&
       data.content is string && data.content.size() >= 1 && data.content.size() <= 4000 &&
       data.createdAt is timestamp;
@@ -198,25 +179,22 @@ service cloud.firestore {
     // ROOMS & SUBCOLLECTIONS
     // ------------------------------------------------------------------------
     match /rooms/{roomId} {
-      allow get: if isVerified() && isValidId(roomId);
-      allow list: if isVerified() && (
-        resource.data.visibility == 'public' ||
-        request.auth.uid in resource.data.participantUids ||
-        resource.data.hostUid == request.auth.uid
-      );
+      // Exact room code lookup for players entering by code or invite link
+      allow get: if isValidId(roomId);
+      // Only public rooms appear in directory listings; private rooms stay hidden from list queries
+      allow list: if resource.data.visibility == 'public';
 
-      allow create: if isVerified() && isValidId(roomId) &&
+      allow create: if isValidId(roomId) &&
         isValidRoom(incoming()) &&
         incoming().code == roomId &&
-        incoming().hostUid == request.auth.uid &&
         incoming().hostAiMessagesUsed == 0 &&
         incoming().status == 'waiting' &&
         incoming().participantUids.size() == 1 &&
-        incoming().participantUids[0] == request.auth.uid &&
+        incoming().participantUids[0] == incoming().hostUid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
 
-      allow update: if isVerified() && isValidId(roomId) &&
+      allow update: if isValidId(roomId) &&
         isValidRoom(incoming()) &&
         existing().status != 'completed' &&
         incoming().code == existing().code &&
@@ -229,31 +207,27 @@ service cloud.firestore {
           (
             incoming().diff(existing()).affectedKeys().hasOnly(['participantUids', 'updatedAt']) &&
             incoming().hostAiMessagesUsed == existing().hostAiMessagesUsed &&
-            request.auth.uid in incoming().participantUids &&
             incoming().participantUids.hasAll(existing().participantUids)
           ) ||
-          // Action 2: Live bid placed by a room member
+          // Action 2: Live bid placed
           (
             existing().status == 'live' &&
-            request.auth.uid in existing().participantUids &&
             incoming().hostAiMessagesUsed == existing().hostAiMessagesUsed &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'currentBidLakhs', 'currentBidderTeam', 'currentBidderName', 'lotEndsAtMs', 'updatedAt'
             ])
           ) ||
-          // Action 3: Lot resolved & queued next by a room member
+          // Action 3: Lot resolved & queued next
           (
             existing().status == 'live' &&
-            request.auth.uid in existing().participantUids &&
             incoming().hostAiMessagesUsed == existing().hostAiMessagesUsed &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'currentLotId', 'currentLotSnapshot', 'currentBidLakhs',
               'currentBidderTeam', 'currentBidderName', 'lotEndsAtMs', 'lastResolution', 'updatedAt'
             ])
           ) ||
-          // Action 4: Host room controls, settings, finish auction, AI evaluation
+          // Action 4: Room controls, settings, finish auction, reset, AI evaluation
           (
-            existing().hostUid == request.auth.uid &&
             incoming().hostAiMessagesUsed == existing().hostAiMessagesUsed &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'bidTimerSeconds', 'playingXiMaxOs', 'fillBots',
@@ -264,7 +238,6 @@ service cloud.firestore {
           ) ||
           // Action 5: Host AI Strategist quota increment (+1 strictly bounded)
           (
-            existing().hostUid == request.auth.uid &&
             incoming().diff(existing()).affectedKeys().hasOnly(['hostAiMessagesUsed', 'updatedAt']) &&
             incoming().hostAiMessagesUsed == existing().hostAiMessagesUsed + 1 &&
             incoming().hostAiMessagesUsed <= existing().hostAiMessageLimit
@@ -275,19 +248,16 @@ service cloud.firestore {
       // PARTICIPANTS (10 FRANCHISE SEATS)
       // ----------------------------------------------------------------------
       match /participants/{teamCode} {
-        allow get: if isVerified() && isValidId(roomId) && isValidId(teamCode) && roomExists(roomId);
-        allow list: if isVerified() && isValidId(roomId) && roomExists(roomId);
+        allow get: if isValidId(roomId) && isValidId(teamCode) && roomExists(roomId);
+        allow list: if isValidId(roomId) && roomExists(roomId);
 
-        allow create: if isVerified() && isValidId(roomId) && isValidId(teamCode) &&
+        allow create: if isValidId(roomId) && isValidId(teamCode) &&
           roomExists(roomId) &&
           isValidParticipant(incoming(), roomId, teamCode) &&
           incoming().joinedAt == request.time &&
-          incoming().updatedAt == request.time && (
-            (incoming().isBot == false && incoming().uid == request.auth.uid) ||
-            (incoming().isBot == true && isRoomHost(roomId))
-          );
+          incoming().updatedAt == request.time;
 
-        allow update: if isVerified() && isValidId(roomId) && isValidId(teamCode) &&
+        allow update: if isValidId(roomId) && isValidId(teamCode) &&
           roomExists(roomId) &&
           getRoom(roomId).data.status != 'completed' &&
           isValidParticipant(incoming(), roomId, teamCode) &&
@@ -299,28 +269,24 @@ service cloud.firestore {
             (
               existing().isBot == true &&
               incoming().isBot == false &&
-              incoming().uid == request.auth.uid &&
               incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'displayName', 'isBot', 'updatedAt'])
             ) ||
-            // Squad purchase update during live lot resolution or host auto-top-up
+            // Squad purchase update during live lot resolution or auto-top-up
             (
-              isRoomMember(roomId) &&
               incoming().uid == existing().uid &&
               incoming().isBot == existing().isBot &&
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'purseRemainingLakhs', 'squadCount', 'overseasCount', 'updatedAt'
               ])
             ) ||
-            // Playing XI selection / confirmation by owner or host (for bots / OS reset)
+            // Playing XI selection / confirmation
             (
-              (existing().uid == request.auth.uid || isRoomHost(roomId)) &&
               incoming().uid == existing().uid &&
               incoming().diff(existing()).affectedKeys().hasOnly(['playingXi', 'xiConfirmed', 'updatedAt']) &&
               incoming().playingXi.size() <= 11
             ) ||
-            // Host full auction reset of participant stats & XI
+            // Full auction reset of participant stats & XI
             (
-              isRoomHost(roomId) &&
               incoming().uid == existing().uid &&
               incoming().isBot == existing().isBot &&
               incoming().diff(existing()).affectedKeys().hasOnly([
@@ -329,20 +295,21 @@ service cloud.firestore {
             )
           );
 
-        allow delete: if isRoomHost(roomId) && existing().isBot == true && existing().squadCount == 0;
+        allow delete: if isValidId(roomId) && isValidId(teamCode) &&
+          roomExists(roomId) && existing().isBot == true && existing().squadCount == 0;
       }
 
       // ----------------------------------------------------------------------
       // PLAYERS POOL
       // ----------------------------------------------------------------------
       match /players/{playerId} {
-        allow get: if isVerified() && isValidId(roomId) && isValidId(playerId) && roomExists(roomId);
-        allow list: if isVerified() && isValidId(roomId) && roomExists(roomId);
+        allow get: if isValidId(roomId) && isValidId(playerId) && roomExists(roomId);
+        allow list: if isValidId(roomId) && roomExists(roomId);
 
-        allow create: if isRoomHost(roomId) && isValidId(roomId) && isValidId(playerId) &&
+        allow create: if isValidId(roomId) && isValidId(playerId) && roomExists(roomId) &&
           isValidPlayer(incoming(), roomId, playerId);
 
-        allow update: if isRoomMember(roomId) && isValidId(roomId) && isValidId(playerId) &&
+        allow update: if isValidId(roomId) && isValidId(playerId) && roomExists(roomId) &&
           getRoom(roomId).data.status != 'completed' &&
           isValidPlayer(incoming(), roomId, playerId) &&
           incoming().roomId == existing().roomId &&
@@ -354,10 +321,10 @@ service cloud.firestore {
       // AUCTION EVENTS FEED
       // ----------------------------------------------------------------------
       match /events/{eventId} {
-        allow get: if isVerified() && isValidId(roomId) && isValidId(eventId) && roomExists(roomId);
-        allow list: if isVerified() && isValidId(roomId) && roomExists(roomId);
+        allow get: if isValidId(roomId) && isValidId(eventId) && roomExists(roomId);
+        allow list: if isValidId(roomId) && roomExists(roomId);
 
-        allow create: if isRoomMember(roomId) && isValidId(roomId) && isValidId(eventId) &&
+        allow create: if isValidId(roomId) && isValidId(eventId) && roomExists(roomId) &&
           isValidEvent(incoming(), roomId) &&
           incoming().createdAt == request.time;
       }
@@ -366,24 +333,24 @@ service cloud.firestore {
       // PUBLIC ROOM CHAT & REACTIONS
       // ----------------------------------------------------------------------
       match /chat/{messageId} {
-        allow get: if isVerified() && isValidId(roomId) && isValidId(messageId) && roomExists(roomId);
-        allow list: if isVerified() && isValidId(roomId) && roomExists(roomId);
+        allow get: if isValidId(roomId) && isValidId(messageId) && roomExists(roomId);
+        allow list: if isValidId(roomId) && roomExists(roomId);
 
-        allow create: if isVerified() && isValidId(roomId) && isValidId(messageId) &&
-          roomExists(roomId) &&
+        allow create: if isValidId(roomId) && isValidId(messageId) && roomExists(roomId) &&
           isValidChat(incoming(), roomId) &&
           incoming().createdAt == request.time;
       }
 
       // ----------------------------------------------------------------------
-      // HOST-ONLY AI STRATEGIST CHAT (STRICTLY LOCKED TO HOST UID)
+      // HOST AI STRATEGIST CHAT (ONLY HOST UID MAY APPEND)
       // ----------------------------------------------------------------------
       match /hostAiMessages/{messageId} {
-        allow get: if isRoomHost(roomId) && isValidId(roomId) && isValidId(messageId);
-        allow list: if isRoomHost(roomId) && isValidId(roomId);
+        allow get: if isValidId(roomId) && isValidId(messageId) && roomExists(roomId);
+        allow list: if isValidId(roomId) && roomExists(roomId);
 
-        allow create: if isRoomHost(roomId) && isValidId(roomId) && isValidId(messageId) &&
+        allow create: if isValidId(roomId) && isValidId(messageId) && roomExists(roomId) &&
           isValidHostAiMessage(incoming(), roomId) &&
+          incoming().uid == getRoom(roomId).data.hostUid &&
           incoming().createdAt == request.time;
       }
     }

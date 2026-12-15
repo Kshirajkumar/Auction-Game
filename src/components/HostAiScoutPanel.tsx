@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Bot, Lock, Send, Shield } from 'lucide-react';
-import { auth } from '../firebase';
+import { getPlayerUid } from '../lib/auctionActions';
 import { HostAIMessage } from '../types/auction';
 
 interface HostAiScoutPanelProps {
@@ -40,15 +40,13 @@ export function HostAiScoutPanel({
 
     (async () => {
       try {
-        const token = await auth.currentUser?.getIdToken();
-        if (!token) return;
+        const hostUid = getPlayerUid();
         const res = await fetch('/api/ai/host-history', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
           },
-          body: JSON.stringify({ roomId }),
+          body: JSON.stringify({ roomId, hostUid }),
         });
         const data = await res.json();
         if (!active) return;
@@ -81,7 +79,7 @@ export function HostAiScoutPanel({
     setErrorMsg(null);
     setInput('');
 
-    const uid = auth.currentUser?.uid ?? '';
+    const uid = getPlayerUid();
     const optimisticUser: HostAIMessage = {
       id: `temp_${Date.now()}`,
       roomId,
@@ -93,16 +91,12 @@ export function HostAiScoutPanel({
     setMessages((prev) => [...prev, optimisticUser]);
 
     try {
-      const token = await auth.currentUser?.getIdToken();
-      if (!token) throw new Error('Authentication session expired. Please sign in again.');
-
       const res = await fetch('/api/ai/host-chat', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ roomId, message: clean }),
+        body: JSON.stringify({ roomId, hostUid: uid, message: clean }),
       });
       const data = await res.json();
       if (!res.ok) {

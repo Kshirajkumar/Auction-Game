@@ -11,7 +11,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { FRANCHISES, buildRoomPlayerSeed } from '../data/iplData';
-import { auth, db, handleFirestoreError, OperationType } from '../firebase';
+import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   AuctionRoom,
   PlayingXIEntry,
@@ -24,12 +24,56 @@ import {
   TeamCode,
 } from '../types/auction';
 
-const DISPLAY_NAME_KEY = 'ipl_auction_display_name_v1';
+const SESSION_PLAYER_ID_KEY = 'ipl_auction_session_player_id_v1';
+const DISPLAY_NAME_KEY = 'ipl_auction_session_name_v1';
 const MY_ROOMS_KEY = 'ipl_auction_my_rooms_v1';
+
+function createFreshPlayerUid(): string {
+  const raw =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().replace(/-/g, '')
+      : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
+  return `p_${raw}`;
+}
+
+export function getPlayerUid(): string {
+  try {
+    const existing = sessionStorage.getItem(SESSION_PLAYER_ID_KEY);
+    if (existing && /^[a-zA-Z0-9_-]{4,128}$/.test(existing)) {
+      return existing;
+    }
+    const created = createFreshPlayerUid();
+    sessionStorage.setItem(SESSION_PLAYER_ID_KEY, created);
+    return created;
+  } catch {
+    return createFreshPlayerUid();
+  }
+}
+
+export function setActivePlayerUid(uid: string): void {
+  try {
+    if (/^[a-zA-Z0-9_-]{4,128}$/.test(uid)) {
+      sessionStorage.setItem(SESSION_PLAYER_ID_KEY, uid);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function resetSessionIdentity(): string {
+  const nextUid = createFreshPlayerUid();
+  try {
+    sessionStorage.setItem(SESSION_PLAYER_ID_KEY, nextUid);
+    sessionStorage.removeItem(DISPLAY_NAME_KEY);
+  } catch {
+    // ignore
+  }
+  return nextUid;
+}
 
 export function getSavedDisplayName(): string {
   try {
-    return localStorage.getItem(DISPLAY_NAME_KEY) || '';
+    return sessionStorage.getItem(DISPLAY_NAME_KEY) || '';
   } catch {
     return '';
   }
@@ -37,10 +81,15 @@ export function getSavedDisplayName(): string {
 
 export function saveDisplayName(name: string): void {
   try {
-    localStorage.setItem(DISPLAY_NAME_KEY, name);
+    sessionStorage.setItem(DISPLAY_NAME_KEY, name);
   } catch {
     // ignore
   }
+}
+
+export function getSavedRoomForCode(code: string): SavedRoomRef | undefined {
+  const upper = code.trim().toUpperCase();
+  return getSavedRooms().find((r) => r.code === upper);
 }
 
 export function getSavedRooms(): SavedRoomRef[] {
@@ -121,9 +170,8 @@ export async function createAuctionRoom(params: {
   fillBots: boolean;
   hostName: string;
   hostTeamCode: TeamCode;
-}): Promise<{ code: string; teamCode: TeamCode }> {
-  const user = auth.currentUser;
-  if (!user) throw new Error('Please sign in with Google first.');
+}): Promise<{ code: string; teamCode: TeamCode; playerUid: string }> {
+  const uid = getPlayerUid();
 
   const code = generateRoomCode();
   const startingPurseLakhs = params.mode === 'mini' ? 13000 : 12000;
@@ -141,11 +189,11 @@ export async function createAuctionRoom(params: {
       startingPurseLakhs,
       fillBots: params.fillBots,
       playingXiMaxOs: Math.max(1, Math.min(8, params.playingXiMaxOs)),
-      hostUid: user.uid,
+      hostUid: uid,
       hostName: cleanName,
       hostAiMessagesUsed: 0,
       hostAiMessageLimit: 8,
-      participantUids: [user.uid],
+      participantUids: [uid],
       currentLotId: null,
       currentLotSnapshot: null,
       currentBidLakhs: 0,
@@ -199,7 +247,7 @@ export async function createAuctionRoom(params: {
   const hostStats = calcRetainedForTeam(params.hostTeamCode);
   batch.set(doc(db, 'rooms', code, 'participants', params.hostTeamCode), {
     roomId: code,
-    uid: user.uid,
+    uid,
     displayName: cleanName,
     teamCode: params.hostTeamCode,
     isHost: true,
@@ -237,7 +285,7 @@ export async function createAuctionRoom(params: {
   batch.set(doc(db, 'rooms', code, 'events', evId), {
     roomId: code,
     eventType: 'system',
-    uid: user.uid,
+    uid,
     teamCode: params.hostTeamCode,
     actorName: cleanName,
     playerName: null,
@@ -252,31 +300,30 @@ export async function createAuctionRoom(params: {
     handleFirestoreError(err, OperationType.WRITE, `rooms/${code}`);
   }
 
-  return { code, teamCode: params.hostTeamCode };
+  return { code, teamCode: params.hostTeamCode, playerUid: uid };
 }
 
 export async function joinAuctionRoom(params: {
   roomCode: string;
   displayName: string;
   teamCode: TeamCode;
-}): Promise<{ code: string; teamCode: TeamCode }> {
-  const user = auth.currentUser;
-  if (!user) throw new Error('Please sign in with Google first.');
+}): Promise<{ code: string; teamCode: TeamCode; playerUid: string }> {
+  const uid = getPlayerUid();
 
   const code = params.roomCode.trim().toUpperCase();
   const cleanName = params.displayName.trim().slice(0, 40);
   const roomRef = doc(db, 'rooms', code);
 
-  // Check if user already owns a seat in this room
+  // Check if player session already owns a seat in this room
   const existingPartsSnap = await getDocs(
     query(collection(db, 'rooms', code, 'participants'), limit(12))
   );
   const myExisting = existingPartsSnap.docs
     .map((d) => d.data() as RoomParticipant)
-    .find((p) => p.uid === user.uid && !p.isBot);
+    .find((p) => p.uid === uid && !p.isBot);
 
   if (myExisting) {
-    return { code, teamCode: myExisting.teamCode };
+    return { code, teamCode: myExisting.teamCode, playerUid: uid };
   }
 
   // Fetch retained stats if mini auction
@@ -305,12 +352,12 @@ export async function joinAuctionRoom(params: {
 
       if (partSnap.exists()) {
         const existingPart = partSnap.data() as RoomParticipant;
-        if (!existingPart.isBot && existingPart.uid !== user.uid) {
+        if (!existingPart.isBot && existingPart.uid !== uid) {
           throw new Error(`Team ${params.teamCode} is already claimed by ${existingPart.displayName}`);
         }
         // Human replaces practice bot
         tx.update(partRef, {
-          uid: user.uid,
+          uid,
           displayName: cleanName,
           isBot: false,
           updatedAt: serverTimestamp(),
@@ -318,7 +365,7 @@ export async function joinAuctionRoom(params: {
       } else {
         tx.set(partRef, {
           roomId: code,
-          uid: user.uid,
+          uid,
           displayName: cleanName,
           teamCode: params.teamCode,
           isHost: false,
@@ -333,9 +380,9 @@ export async function joinAuctionRoom(params: {
         });
       }
 
-      if (!room.participantUids.includes(user.uid)) {
+      if (!room.participantUids.includes(uid)) {
         tx.update(roomRef, {
-          participantUids: [...room.participantUids, user.uid],
+          participantUids: [...room.participantUids, uid],
           updatedAt: serverTimestamp(),
         });
       }
@@ -344,7 +391,7 @@ export async function joinAuctionRoom(params: {
       tx.set(evRef, {
         roomId: code,
         eventType: 'system',
-        uid: user.uid,
+        uid,
         teamCode: params.teamCode,
         actorName: cleanName,
         playerName: null,
@@ -360,7 +407,7 @@ export async function joinAuctionRoom(params: {
     handleFirestoreError(err, OperationType.WRITE, `rooms/${code}`);
   }
 
-  return { code, teamCode: params.teamCode };
+  return { code, teamCode: params.teamCode, playerUid: uid };
 }
 
 export async function syncRoomBots(
@@ -369,8 +416,8 @@ export async function syncRoomBots(
   players: RoomPlayer[],
   fillBots: boolean
 ): Promise<void> {
-  const user = auth.currentUser;
-  if (!user || room.hostUid !== user.uid) return;
+  const uid = getPlayerUid();
+  if (room.hostUid !== uid) return;
 
   const batch = writeBatch(db);
   batch.update(doc(db, 'rooms', room.id), {
@@ -418,8 +465,7 @@ export async function syncRoomBots(
 }
 
 export async function startAuctionRoom(roomId: string): Promise<void> {
-  const user = auth.currentUser;
-  if (!user) return;
+  const uid = getPlayerUid();
 
   const playersSnap = await getDocs(
     query(collection(db, 'rooms', roomId, 'players'), limit(200))
@@ -436,7 +482,7 @@ export async function startAuctionRoom(roomId: string): Promise<void> {
       const roomSnap = await tx.get(roomRef);
       if (!roomSnap.exists()) return;
       const room = roomSnap.data() as AuctionRoom;
-      if (room.hostUid !== user.uid || room.status !== 'waiting') return;
+      if (room.hostUid !== uid || room.status !== 'waiting') return;
 
       if (!firstPlayer) {
         tx.update(roomRef, {
@@ -474,7 +520,7 @@ export async function startAuctionRoom(roomId: string): Promise<void> {
       tx.set(doc(db, 'rooms', roomId, 'events', makeEventId('start')), {
         roomId,
         eventType: 'system',
-        uid: user.uid,
+        uid,
         teamCode: null,
         actorName: room.hostName,
         playerName: firstPlayer.name,
@@ -489,8 +535,7 @@ export async function startAuctionRoom(roomId: string): Promise<void> {
 }
 
 export async function placeAuctionBid(roomId: string, teamCode: TeamCode): Promise<void> {
-  const user = auth.currentUser;
-  if (!user) throw new Error('Sign in required');
+  const uid = getPlayerUid();
 
   try {
     await runTransaction(db, async (tx) => {
@@ -507,10 +552,10 @@ export async function placeAuctionBid(roomId: string, teamCode: TeamCode): Promi
         throw new Error('Bidding is paused');
       }
 
-      if (bidder.isBot && room.hostUid !== user.uid) {
+      if (bidder.isBot && room.hostUid !== uid) {
         throw new Error('Only host can trigger bot bids');
       }
-      if (!bidder.isBot && bidder.uid !== user.uid) {
+      if (!bidder.isBot && bidder.uid !== uid) {
         throw new Error('You do not own this franchise');
       }
       if (room.currentBidderTeam === teamCode) {
@@ -545,7 +590,7 @@ export async function placeAuctionBid(roomId: string, teamCode: TeamCode): Promi
       tx.set(doc(db, 'rooms', roomId, 'events', makeEventId('bid')), {
         roomId,
         eventType: 'bid',
-        uid: user.uid,
+        uid,
         teamCode,
         actorName: bidder.displayName,
         playerName: room.currentLotSnapshot.name,
@@ -568,8 +613,7 @@ export async function resolveCurrentLot(
   allPlayers: RoomPlayer[],
   forceSkip = false
 ): Promise<void> {
-  const user = auth.currentUser;
-  if (!user) return;
+  const uid = getPlayerUid();
 
   const nextUpcoming = [...allPlayers]
     .filter((p) => p.status === 'upcoming' && p.playerKey !== expectedLotId)
@@ -586,7 +630,7 @@ export async function resolveCurrentLot(
         return;
       }
 
-      if (forceSkip && room.hostUid !== user.uid) {
+      if (forceSkip && room.hostUid !== uid) {
         throw new Error('Only host can skip lots');
       }
       if (!forceSkip && room.lotEndsAtMs && Date.now() < room.lotEndsAtMs - 150) {
@@ -621,7 +665,7 @@ export async function resolveCurrentLot(
         tx.set(doc(db, 'rooms', roomId, 'events', makeEventId('sold')), {
           roomId,
           eventType: 'sold',
-          uid: user.uid,
+          uid,
           teamCode: winnerTeam,
           actorName: room.currentBidderName,
           playerName: lot.name,
@@ -639,7 +683,7 @@ export async function resolveCurrentLot(
         tx.set(doc(db, 'rooms', roomId, 'events', makeEventId('unsold')), {
           roomId,
           eventType: 'unsold',
-          uid: user.uid,
+          uid,
           teamCode: null,
           actorName: null,
           playerName: lot.name,
@@ -717,8 +761,8 @@ export async function updateRoomSettings(
     status?: RoomStatus;
   }
 ): Promise<void> {
-  const user = auth.currentUser;
-  if (!user || room.hostUid !== user.uid) return;
+  const uid = getPlayerUid();
+  if (room.hostUid !== uid) return;
 
   const batch = writeBatch(db);
   const patch: Record<string, unknown> = {
@@ -752,7 +796,7 @@ export async function updateRoomSettings(
     batch.set(doc(db, 'rooms', room.id, 'events', makeEventId('os')), {
       roomId: room.id,
       eventType: 'system',
-      uid: user.uid,
+      uid,
       teamCode: null,
       actorName: room.hostName,
       playerName: null,
@@ -775,8 +819,8 @@ export async function finishAuctionToXi(
   players: RoomPlayer[],
   autoTopUp: boolean
 ): Promise<void> {
-  const user = auth.currentUser;
-  if (!user || room.hostUid !== user.uid) return;
+  const uid = getPlayerUid();
+  if (room.hostUid !== uid) return;
 
   const batch = writeBatch(db);
 
@@ -849,7 +893,7 @@ export async function finishAuctionToXi(
   batch.set(doc(db, 'rooms', room.id, 'events', makeEventId('finish')), {
     roomId: room.id,
     eventType: 'system',
-    uid: user.uid,
+    uid,
     teamCode: null,
     actorName: room.hostName,
     playerName: null,
@@ -871,8 +915,7 @@ export async function submitPlayingXi(
   playingXi: PlayingXIEntry[],
   ownedPlayers: RoomPlayer[]
 ): Promise<void> {
-  const user = auth.currentUser;
-  if (!user) throw new Error('Sign in required');
+  const uid = getPlayerUid();
 
   const expectedCount = Math.min(11, ownedPlayers.length);
   if (playingXi.length !== expectedCount) {
@@ -898,10 +941,10 @@ export async function submitPlayingXi(
       if (!partSnap.exists()) throw new Error('Franchise not found');
       const part = partSnap.data() as RoomParticipant;
 
-      if (part.isBot && room.hostUid !== user.uid) {
+      if (part.isBot && room.hostUid !== uid) {
         throw new Error('Unauthorized bot Playing XI update');
       }
-      if (!part.isBot && part.uid !== user.uid) {
+      if (!part.isBot && part.uid !== uid) {
         throw new Error('Unauthorized Playing XI update');
       }
 
@@ -914,7 +957,7 @@ export async function submitPlayingXi(
       tx.set(doc(db, 'rooms', room.id, 'events', makeEventId('xi')), {
         roomId: room.id,
         eventType: 'xi_confirmed',
-        uid: user.uid,
+        uid,
         teamCode,
         actorName: part.displayName,
         playerName: null,
@@ -935,8 +978,7 @@ export async function unlockPlayingXi(
   room: AuctionRoom,
   teamCode: TeamCode
 ): Promise<void> {
-  const user = auth.currentUser;
-  if (!user) throw new Error('Sign in required');
+  const uid = getPlayerUid();
   if (room.status !== 'xi_selection') {
     throw new Error('Playing XI can only be edited during the selection phase.');
   }
@@ -948,7 +990,7 @@ export async function unlockPlayingXi(
       if (!partSnap.exists()) throw new Error('Franchise not found');
       const part = partSnap.data() as RoomParticipant;
 
-      if (part.uid !== user.uid && room.hostUid !== user.uid) {
+      if (part.uid !== uid && room.hostUid !== uid) {
         throw new Error('Unauthorized Playing XI edit');
       }
 
@@ -970,8 +1012,8 @@ export async function resetAuctionRoom(
   participants: RoomParticipant[],
   players: RoomPlayer[]
 ): Promise<void> {
-  const user = auth.currentUser;
-  if (!user || room.hostUid !== user.uid) {
+  const uid = getPlayerUid();
+  if (room.hostUid !== uid) {
     throw new Error('Only the room host can reset the auction.');
   }
   if (room.status === 'completed') {
@@ -1033,7 +1075,7 @@ export async function resetAuctionRoom(
   batch.set(doc(db, 'rooms', room.id, 'events', makeEventId('reset')), {
     roomId: room.id,
     eventType: 'system',
-    uid: user.uid,
+    uid,
     teamCode: null,
     actorName: room.hostName,
     playerName: null,
@@ -1053,7 +1095,7 @@ export async function createRematchRoom(
   prevRoom: AuctionRoom,
   hostName: string,
   hostTeamCode: TeamCode
-): Promise<{ code: string; teamCode: TeamCode }> {
+): Promise<{ code: string; teamCode: TeamCode; playerUid: string }> {
   return createAuctionRoom({
     mode: prevRoom.mode,
     visibility: prevRoom.visibility,
@@ -1072,14 +1114,14 @@ export async function sendRoomChatMessage(
   content: string,
   msgType: 'text' | 'reaction' = 'text'
 ): Promise<void> {
-  const user = auth.currentUser;
-  if (!user || !content.trim()) return;
+  const uid = getPlayerUid();
+  if (!content.trim()) return;
 
   const msgId = makeEventId('msg');
   try {
     await setDoc(doc(db, 'rooms', roomId, 'chat', msgId), {
       roomId,
-      uid: user.uid,
+      uid,
       senderName: senderName.slice(0, 40),
       teamCode: teamCode ?? null,
       content: content.trim().slice(0, 260),
