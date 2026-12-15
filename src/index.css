@@ -1,0 +1,59 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: "Barlow Condensed", sans-serif;
+    --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: "JetBrains Mono", monospace;
+    --bg-stadium: #080b11;
+    --surface-panel: #111622;
+    --surface-elevated: #181f30;
+    --accent-gold: #f5b82e;
+    --accent-emerald: #10b981;
+    --accent-crimson: #ef4444;
+  }
+
+  html,
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--bg-stadium);
+    color: #f4f6fb;
+    letter-spacing: 0.01em;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.stadium-backdrop {
+  background-image:
+    radial-gradient(ellipse 80% 45% at 50% -10%, rgba(245, 184, 46, 0.12), transparent 70%),
+    radial-gradient(ellipse 50% 35% at 15% 15%, rgba(56, 189, 248, 0.06), transparent 60%),
+    radial-gradient(ellipse 50% 35% at 85% 15%, rgba(16, 185, 129, 0.05), transparent 60%);
+}
+
+/* Custom sleek scrollbar for dark broadcast panels */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgba(17, 22, 34, 0.4);
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(142, 155, 176, 0.25);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(245, 184, 46, 0.45);
+}

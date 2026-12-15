@@ -1,0 +1,382 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Health check document for startup testConnection()
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // ------------------------------------------------------------------------
+    // GLOBAL HARDENED HELPERS
+    // ------------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function roomDocPath(roomId) {
+      return /databases/$(database)/documents/rooms/$(roomId);
+    }
+
+    function roomExists(roomId) {
+      return exists(roomDocPath(roomId));
+    }
+
+    function getRoom(roomId) {
+      return get(roomDocPath(roomId));
+    }
+
+    function isRoomHost(roomId) {
+      return isVerified() && roomExists(roomId) && getRoom(roomId).data.hostUid == request.auth.uid;
+    }
+
+    function isRoomMember(roomId) {
+      return isVerified() && roomExists(roomId) && (
+        getRoom(roomId).data.hostUid == request.auth.uid ||
+        request.auth.uid in getRoom(roomId).data.participantUids
+      );
+    }
+
+    // ------------------------------------------------------------------------
+    // ENTITY VALIDATION BLUEPRINTS
+    // ------------------------------------------------------------------------
+    function isValidRoom(data) {
+      return data.keys().hasAll([
+        'code', 'mode', 'visibility', 'status', 'bidTimerSeconds',
+        'startingPurseLakhs', 'fillBots', 'playingXiMaxOs', 'hostUid',
+        'hostName', 'hostAiMessagesUsed', 'hostAiMessageLimit',
+        'participantUids', 'currentBidLakhs', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'code', 'mode', 'visibility', 'status', 'bidTimerSeconds',
+        'startingPurseLakhs', 'fillBots', 'playingXiMaxOs', 'hostUid',
+        'hostName', 'hostAiMessagesUsed', 'hostAiMessageLimit',
+        'participantUids', 'currentLotId', 'currentLotSnapshot',
+        'currentBidLakhs', 'currentBidderTeam', 'currentBidderName',
+        'lotEndsAtMs', 'lastResolution', 'aiEvaluation',
+        'createdAt', 'updatedAt'
+      ]) &&
+      data.code is string && data.code.size() >= 4 && data.code.size() <= 10 && data.code.matches('^[A-Z0-9]+$') &&
+      data.mode in ['mega', 'mini'] &&
+      data.visibility in ['public', 'private'] &&
+      data.status in ['waiting', 'live', 'paused', 'xi_selection', 'evaluating', 'completed'] &&
+      data.bidTimerSeconds is int && data.bidTimerSeconds >= 3 && data.bidTimerSeconds <= 30 &&
+      data.startingPurseLakhs is int && data.startingPurseLakhs >= 1000 && data.startingPurseLakhs <= 50000 &&
+      data.fillBots is bool &&
+      data.playingXiMaxOs is int && data.playingXiMaxOs >= 1 && data.playingXiMaxOs <= 8 &&
+      data.hostUid is string && data.hostUid.size() >= 1 && data.hostUid.size() <= 128 &&
+      data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 40 &&
+      data.hostAiMessagesUsed is int && data.hostAiMessagesUsed >= 0 && data.hostAiMessagesUsed <= data.hostAiMessageLimit &&
+      data.hostAiMessageLimit is int && data.hostAiMessageLimit == 8 &&
+      data.participantUids is list && data.participantUids.size() >= 1 && data.participantUids.size() <= 10 &&
+      data.participantUids[0] is string &&
+      data.currentBidLakhs is int && data.currentBidLakhs >= 0 &&
+      (!('currentLotId' in data) || data.currentLotId == null || (data.currentLotId is string && data.currentLotId.size() <= 128)) &&
+      (!('currentBidderTeam' in data) || data.currentBidderTeam == null || (data.currentBidderTeam is string && data.currentBidderTeam.size() <= 10)) &&
+      (!('currentBidderName' in data) || data.currentBidderName == null || (data.currentBidderName is string && data.currentBidderName.size() <= 40)) &&
+      (!('lotEndsAtMs' in data) || data.lotEndsAtMs == null || data.lotEndsAtMs is int) &&
+      (!('currentLotSnapshot' in data) || data.currentLotSnapshot == null || data.currentLotSnapshot is map) &&
+      (!('lastResolution' in data) || data.lastResolution == null || data.lastResolution is map) &&
+      (!('aiEvaluation' in data) || data.aiEvaluation == null || data.aiEvaluation is map) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidParticipant(data, roomId, teamCode) {
+      return data.keys().hasAll([
+        'roomId', 'uid', 'displayName', 'teamCode', 'isHost', 'isBot',
+        'purseRemainingLakhs', 'squadCount', 'overseasCount',
+        'playingXi', 'xiConfirmed', 'joinedAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'roomId', 'uid', 'displayName', 'teamCode', 'isHost', 'isBot',
+        'purseRemainingLakhs', 'squadCount', 'overseasCount',
+        'playingXi', 'xiConfirmed', 'joinedAt', 'updatedAt'
+      ]) &&
+      data.roomId is string && data.roomId == roomId &&
+      data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+      data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40 &&
+      data.teamCode is string && data.teamCode == teamCode &&
+      data.teamCode in ['MI', 'CSK', 'RCB', 'KKR', 'DC', 'PBKS', 'RR', 'SRH', 'GT', 'LSG'] &&
+      data.isHost is bool &&
+      data.isBot is bool &&
+      data.purseRemainingLakhs is int && data.purseRemainingLakhs >= 0 &&
+      data.squadCount is int && data.squadCount >= 0 && data.squadCount <= 25 &&
+      data.overseasCount is int && data.overseasCount >= 0 && data.overseasCount <= 8 &&
+      data.playingXi is list && data.playingXi.size() <= 11 &&
+      (data.playingXi.size() == 0 || data.playingXi[0] is map) &&
+      data.xiConfirmed is bool &&
+      data.joinedAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidPlayer(data, roomId, playerId) {
+      return data.keys().hasAll([
+        'roomId', 'playerKey', 'name', 'role', 'country', 'isOverseas',
+        'setOrder', 'setName', 'basePriceLakhs', 'status', 'stats', 'sortOrder'
+      ]) &&
+      data.keys().hasOnly([
+        'roomId', 'playerKey', 'name', 'role', 'country', 'isOverseas',
+        'setOrder', 'setName', 'basePriceLakhs', 'soldPriceLakhs',
+        'soldToTeam', 'status', 'stats', 'sortOrder'
+      ]) &&
+      data.roomId is string && data.roomId == roomId &&
+      data.playerKey is string && data.playerKey == playerId && data.playerKey.size() <= 64 &&
+      data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+      data.role in ['WK', 'BAT', 'AR', 'BOWL'] &&
+      data.country is string && data.country.size() >= 2 && data.country.size() <= 10 &&
+      data.isOverseas is bool &&
+      data.setOrder is int && data.setOrder >= 1 && data.setOrder <= 20 &&
+      data.setName is string && data.setName.size() >= 1 && data.setName.size() <= 60 &&
+      data.basePriceLakhs is int && data.basePriceLakhs >= 10 &&
+      (!('soldPriceLakhs' in data) || data.soldPriceLakhs == null || (data.soldPriceLakhs is int && data.soldPriceLakhs >= 0)) &&
+      (!('soldToTeam' in data) || data.soldToTeam == null || (data.soldToTeam is string && data.soldToTeam.size() <= 10)) &&
+      data.status in ['upcoming', 'live', 'sold', 'unsold', 'retained'] &&
+      data.stats is map &&
+      data.sortOrder is int && data.sortOrder >= 0;
+    }
+
+    function isValidEvent(data, roomId) {
+      return data.keys().hasAll(['roomId', 'eventType', 'uid', 'message', 'createdAt']) &&
+      data.keys().hasOnly(['roomId', 'eventType', 'uid', 'teamCode', 'actorName', 'playerName', 'amountLakhs', 'message', 'createdAt']) &&
+      data.roomId is string && data.roomId == roomId &&
+      data.eventType in ['bid', 'sold', 'unsold', 'system', 'xi_confirmed'] &&
+      data.uid is string && data.uid == request.auth.uid &&
+      data.message is string && data.message.size() >= 1 && data.message.size() <= 300 &&
+      (!('teamCode' in data) || data.teamCode == null || (data.teamCode is string && data.teamCode.size() <= 10)) &&
+      (!('actorName' in data) || data.actorName == null || (data.actorName is string && data.actorName.size() <= 40)) &&
+      (!('playerName' in data) || data.playerName == null || (data.playerName is string && data.playerName.size() <= 80)) &&
+      (!('amountLakhs' in data) || data.amountLakhs == null || data.amountLakhs is int) &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidChat(data, roomId) {
+      return data.keys().hasAll(['roomId', 'uid', 'senderName', 'content', 'msgType', 'createdAt']) &&
+      data.keys().hasOnly(['roomId', 'uid', 'senderName', 'teamCode', 'content', 'msgType', 'createdAt']) &&
+      data.roomId is string && data.roomId == roomId &&
+      data.uid is string && data.uid == request.auth.uid &&
+      data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 40 &&
+      (!('teamCode' in data) || data.teamCode == null || (data.teamCode is string && data.teamCode.size() <= 10)) &&
+      data.content is string && data.content.size() >= 1 && data.content.size() <= 260 &&
+      data.msgType in ['text', 'reaction'] &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidHostAiMessage(data, roomId) {
+      return data.keys().hasAll(['roomId', 'uid', 'role', 'content', 'createdAt']) &&
+      data.keys().hasOnly(['roomId', 'uid', 'role', 'content', 'createdAt']) &&
+      data.roomId is string && data.roomId == roomId &&
+      data.uid is string && data.uid == request.auth.uid &&
+      data.role in ['user', 'assistant'] &&
+      data.content is string && data.content.size() >= 1 && data.content.size() <= 4000 &&
+      data.createdAt is timestamp;
+    }
+
+    // ------------------------------------------------------------------------
+    // ROOMS & SUBCOLLECTIONS
+    // ------------------------------------------------------------------------
+    match /rooms/{roomId} {
+      allow get: if isVerified() && isValidId(roomId);
+      allow list: if isVerified() && (
+        resource.data.visibility == 'public' ||
+        request.auth.uid in resource.data.participantUids ||
+        resource.data.hostUid == request.auth.uid
+      );
+
+      allow create: if isVerified() && isValidId(roomId) &&
+        isValidRoom(incoming()) &&
+        incoming().code == roomId &&
+        incoming().hostUid == request.auth.uid &&
+        incoming().hostAiMessagesUsed == 0 &&
+        incoming().status == 'waiting' &&
+        incoming().participantUids.size() == 1 &&
+        incoming().participantUids[0] == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() && isValidId(roomId) &&
+        isValidRoom(incoming()) &&
+        existing().status != 'completed' &&
+        incoming().code == existing().code &&
+        incoming().mode == existing().mode &&
+        incoming().hostUid == existing().hostUid &&
+        incoming().hostAiMessageLimit == existing().hostAiMessageLimit &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Action 1: Owner joins room (adds self to participantUids)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['participantUids', 'updatedAt']) &&
+            incoming().hostAiMessagesUsed == existing().hostAiMessagesUsed &&
+            request.auth.uid in incoming().participantUids &&
+            incoming().participantUids.hasAll(existing().participantUids)
+          ) ||
+          // Action 2: Live bid placed by a room member
+          (
+            existing().status == 'live' &&
+            request.auth.uid in existing().participantUids &&
+            incoming().hostAiMessagesUsed == existing().hostAiMessagesUsed &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'currentBidLakhs', 'currentBidderTeam', 'currentBidderName', 'lotEndsAtMs', 'updatedAt'
+            ])
+          ) ||
+          // Action 3: Lot resolved & queued next by a room member
+          (
+            existing().status == 'live' &&
+            request.auth.uid in existing().participantUids &&
+            incoming().hostAiMessagesUsed == existing().hostAiMessagesUsed &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'currentLotId', 'currentLotSnapshot', 'currentBidLakhs',
+              'currentBidderTeam', 'currentBidderName', 'lotEndsAtMs', 'lastResolution', 'updatedAt'
+            ])
+          ) ||
+          // Action 4: Host room controls, settings, finish auction, AI evaluation
+          (
+            existing().hostUid == request.auth.uid &&
+            incoming().hostAiMessagesUsed == existing().hostAiMessagesUsed &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'bidTimerSeconds', 'playingXiMaxOs', 'fillBots',
+              'currentLotId', 'currentLotSnapshot', 'currentBidLakhs',
+              'currentBidderTeam', 'currentBidderName', 'lotEndsAtMs',
+              'lastResolution', 'aiEvaluation', 'updatedAt'
+            ])
+          ) ||
+          // Action 5: Host AI Strategist quota increment (+1 strictly bounded)
+          (
+            existing().hostUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['hostAiMessagesUsed', 'updatedAt']) &&
+            incoming().hostAiMessagesUsed == existing().hostAiMessagesUsed + 1 &&
+            incoming().hostAiMessagesUsed <= existing().hostAiMessageLimit
+          )
+        );
+
+      // ----------------------------------------------------------------------
+      // PARTICIPANTS (10 FRANCHISE SEATS)
+      // ----------------------------------------------------------------------
+      match /participants/{teamCode} {
+        allow get: if isVerified() && isValidId(roomId) && isValidId(teamCode) && roomExists(roomId);
+        allow list: if isVerified() && isValidId(roomId) && roomExists(roomId);
+
+        allow create: if isVerified() && isValidId(roomId) && isValidId(teamCode) &&
+          roomExists(roomId) &&
+          isValidParticipant(incoming(), roomId, teamCode) &&
+          incoming().joinedAt == request.time &&
+          incoming().updatedAt == request.time && (
+            (incoming().isBot == false && incoming().uid == request.auth.uid) ||
+            (incoming().isBot == true && isRoomHost(roomId))
+          );
+
+        allow update: if isVerified() && isValidId(roomId) && isValidId(teamCode) &&
+          roomExists(roomId) &&
+          getRoom(roomId).data.status != 'completed' &&
+          isValidParticipant(incoming(), roomId, teamCode) &&
+          incoming().roomId == existing().roomId &&
+          incoming().teamCode == existing().teamCode &&
+          incoming().joinedAt == existing().joinedAt &&
+          incoming().updatedAt == request.time && (
+            // Human taking over an existing Practice Bot seat
+            (
+              existing().isBot == true &&
+              incoming().isBot == false &&
+              incoming().uid == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'displayName', 'isBot', 'updatedAt'])
+            ) ||
+            // Squad purchase update during live lot resolution or host auto-top-up
+            (
+              isRoomMember(roomId) &&
+              incoming().uid == existing().uid &&
+              incoming().isBot == existing().isBot &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'purseRemainingLakhs', 'squadCount', 'overseasCount', 'updatedAt'
+              ])
+            ) ||
+            // Playing XI selection / confirmation by owner or host (for bots / OS reset)
+            (
+              (existing().uid == request.auth.uid || isRoomHost(roomId)) &&
+              incoming().uid == existing().uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['playingXi', 'xiConfirmed', 'updatedAt']) &&
+              incoming().playingXi.size() <= 11
+            )
+          );
+
+        allow delete: if isRoomHost(roomId) && existing().isBot == true && existing().squadCount == 0;
+      }
+
+      // ----------------------------------------------------------------------
+      // PLAYERS POOL
+      // ----------------------------------------------------------------------
+      match /players/{playerId} {
+        allow get: if isVerified() && isValidId(roomId) && isValidId(playerId) && roomExists(roomId);
+        allow list: if isVerified() && isValidId(roomId) && roomExists(roomId);
+
+        allow create: if isRoomHost(roomId) && isValidId(roomId) && isValidId(playerId) &&
+          isValidPlayer(incoming(), roomId, playerId);
+
+        allow update: if isRoomMember(roomId) && isValidId(roomId) && isValidId(playerId) &&
+          getRoom(roomId).data.status != 'completed' &&
+          isValidPlayer(incoming(), roomId, playerId) &&
+          incoming().roomId == existing().roomId &&
+          incoming().playerKey == existing().playerKey &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'soldPriceLakhs', 'soldToTeam']);
+      }
+
+      // ----------------------------------------------------------------------
+      // AUCTION EVENTS FEED
+      // ----------------------------------------------------------------------
+      match /events/{eventId} {
+        allow get: if isVerified() && isValidId(roomId) && isValidId(eventId) && roomExists(roomId);
+        allow list: if isVerified() && isValidId(roomId) && roomExists(roomId);
+
+        allow create: if isRoomMember(roomId) && isValidId(roomId) && isValidId(eventId) &&
+          isValidEvent(incoming(), roomId) &&
+          incoming().createdAt == request.time;
+      }
+
+      // ----------------------------------------------------------------------
+      // PUBLIC ROOM CHAT & REACTIONS
+      // ----------------------------------------------------------------------
+      match /chat/{messageId} {
+        allow get: if isVerified() && isValidId(roomId) && isValidId(messageId) && roomExists(roomId);
+        allow list: if isVerified() && isValidId(roomId) && roomExists(roomId);
+
+        allow create: if isVerified() && isValidId(roomId) && isValidId(messageId) &&
+          roomExists(roomId) &&
+          isValidChat(incoming(), roomId) &&
+          incoming().createdAt == request.time;
+      }
+
+      // ----------------------------------------------------------------------
+      // HOST-ONLY AI STRATEGIST CHAT (STRICTLY LOCKED TO HOST UID)
+      // ----------------------------------------------------------------------
+      match /hostAiMessages/{messageId} {
+        allow get: if isRoomHost(roomId) && isValidId(roomId) && isValidId(messageId);
+        allow list: if isRoomHost(roomId) && isValidId(roomId);
+
+        allow create: if isRoomHost(roomId) && isValidId(roomId) && isValidId(messageId) &&
+          isValidHostAiMessage(incoming(), roomId) &&
+          incoming().createdAt == request.time;
+      }
+    }
+  }
+}

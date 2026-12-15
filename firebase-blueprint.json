@@ -1,0 +1,196 @@
+{
+  "entities": {
+    "AuctionRoom": {
+      "title": "AuctionRoom",
+      "description": "Multiplayer IPL auction room state, timer, host configuration, and AI evaluation.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 4, "maxLength": 10, "pattern": "^[A-Z0-9]+$" },
+        "mode": { "type": "string", "enum": ["mega", "mini"] },
+        "visibility": { "type": "string", "enum": ["public", "private"] },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "live", "paused", "xi_selection", "evaluating", "completed"]
+        },
+        "bidTimerSeconds": { "type": "integer" },
+        "startingPurseLakhs": { "type": "integer" },
+        "fillBots": { "type": "boolean" },
+        "playingXiMaxOs": { "type": "integer" },
+        "hostUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "hostName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "hostAiMessagesUsed": { "type": "integer" },
+        "hostAiMessageLimit": { "type": "integer" },
+        "participantUids": { "type": "array" },
+        "currentLotId": { "type": "string", "maxLength": 128 },
+        "currentLotSnapshot": { "type": "object" },
+        "currentBidLakhs": { "type": "integer" },
+        "currentBidderTeam": { "type": "string", "maxLength": 10 },
+        "currentBidderName": { "type": "string", "maxLength": 40 },
+        "lotEndsAtMs": { "type": "integer" },
+        "lastResolution": { "type": "object" },
+        "aiEvaluation": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "code",
+        "mode",
+        "visibility",
+        "status",
+        "bidTimerSeconds",
+        "startingPurseLakhs",
+        "fillBots",
+        "playingXiMaxOs",
+        "hostUid",
+        "hostName",
+        "hostAiMessagesUsed",
+        "hostAiMessageLimit",
+        "participantUids",
+        "currentBidLakhs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RoomParticipant": {
+      "title": "RoomParticipant",
+      "description": "Franchise seat inside an auction room, tracking purse, squad count, 8-OS cap, and Playing XI.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string", "minLength": 4, "maxLength": 10 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "teamCode": { "type": "string", "enum": ["MI", "CSK", "RCB", "KKR", "DC", "PBKS", "RR", "SRH", "GT", "LSG"] },
+        "isHost": { "type": "boolean" },
+        "isBot": { "type": "boolean" },
+        "purseRemainingLakhs": { "type": "integer" },
+        "squadCount": { "type": "integer" },
+        "overseasCount": { "type": "integer" },
+        "playingXi": { "type": "array" },
+        "xiConfirmed": { "type": "boolean" },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "roomId",
+        "uid",
+        "displayName",
+        "teamCode",
+        "isHost",
+        "isBot",
+        "purseRemainingLakhs",
+        "squadCount",
+        "overseasCount",
+        "playingXi",
+        "xiConfirmed",
+        "joinedAt",
+        "updatedAt"
+      ]
+    },
+    "RoomPlayer": {
+      "title": "RoomPlayer",
+      "description": "Auctionable or retained IPL player inside a room pool.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string", "minLength": 4, "maxLength": 10 },
+        "playerKey": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "role": { "type": "string", "enum": ["WK", "BAT", "AR", "BOWL"] },
+        "country": { "type": "string", "minLength": 2, "maxLength": 10 },
+        "isOverseas": { "type": "boolean" },
+        "setOrder": { "type": "integer" },
+        "setName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "basePriceLakhs": { "type": "integer" },
+        "soldPriceLakhs": { "type": "integer" },
+        "soldToTeam": { "type": "string", "maxLength": 10 },
+        "status": { "type": "string", "enum": ["upcoming", "live", "sold", "unsold", "retained"] },
+        "stats": { "type": "object" },
+        "sortOrder": { "type": "integer" }
+      },
+      "required": [
+        "roomId",
+        "playerKey",
+        "name",
+        "role",
+        "country",
+        "isOverseas",
+        "setOrder",
+        "setName",
+        "basePriceLakhs",
+        "status",
+        "stats",
+        "sortOrder"
+      ]
+    },
+    "AuctionEvent": {
+      "title": "AuctionEvent",
+      "description": "Activity log entry for bids, SOLD/UNSOLD outcomes, and Playing XI confirmations.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string", "minLength": 4, "maxLength": 10 },
+        "eventType": { "type": "string", "enum": ["bid", "sold", "unsold", "system", "xi_confirmed"] },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "teamCode": { "type": "string", "maxLength": 10 },
+        "actorName": { "type": "string", "maxLength": 40 },
+        "playerName": { "type": "string", "maxLength": 80 },
+        "amountLakhs": { "type": "integer" },
+        "message": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "eventType", "uid", "message", "createdAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Room chat message or emoji reaction.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string", "minLength": 4, "maxLength": 10 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "teamCode": { "type": "string", "maxLength": 10 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 260 },
+        "msgType": { "type": "string", "enum": ["text", "reaction"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "uid", "senderName", "content", "msgType", "createdAt"]
+    },
+    "HostAIMessage": {
+      "title": "HostAIMessage",
+      "description": "Private host-only AI Strategist conversation turn.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string", "minLength": 4, "maxLength": 10 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "role": { "type": "string", "enum": ["user", "assistant"] },
+        "content": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "uid", "role", "content", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/AuctionRoom" },
+      "description": "Top-level auction rooms keyed by 6-character room code."
+    },
+    "/rooms/{roomId}/participants/{teamCode}": {
+      "schema": { "$ref": "#/entities/RoomParticipant" },
+      "description": "Franchise owners and practice bots inside a room."
+    },
+    "/rooms/{roomId}/players/{playerId}": {
+      "schema": { "$ref": "#/entities/RoomPlayer" },
+      "description": "Room-seeded IPL player pool and purchase status."
+    },
+    "/rooms/{roomId}/events/{eventId}": {
+      "schema": { "$ref": "#/entities/AuctionEvent" },
+      "description": "Chronological auction activity feed."
+    },
+    "/rooms/{roomId}/chat/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Public room chat and quick reactions."
+    },
+    "/rooms/{roomId}/hostAiMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/HostAIMessage" },
+      "description": "Private AI Strategist chat accessible solely to the room host."
+    }
+  }
+}
