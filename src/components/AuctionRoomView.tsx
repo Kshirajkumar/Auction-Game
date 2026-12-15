@@ -27,7 +27,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { FRANCHISES, FRANCHISE_MAP, ROLE_LABELS } from '../data/iplData';
+import { FRANCHISES, FRANCHISE_MAP, getModeLabel, getRoleLabel } from '../data/iplData';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   calcBidIncrementLabel,
@@ -203,7 +203,7 @@ export function AuctionRoomView({
     );
 
     const unsubPlayers = onSnapshot(
-      query(collection(db, 'rooms', room.id, 'players'), limit(200)),
+      query(collection(db, 'rooms', room.id, 'players'), limit(400)),
       (snap) => {
         const list = snap.docs
           .map((d) => ({ ...(d.data() as RoomPlayer), id: d.id }))
@@ -561,19 +561,22 @@ export function AuctionRoomView({
     );
   }
 
+  const isMovies = room.mode === 'movies';
   const hasBidder = Boolean(room.currentBidderTeam);
   const nextBidLakhs = currentLot
-    ? calcNextBidLakhs(room.currentBidLakhs, currentLot.basePriceLakhs, hasBidder)
+    ? calcNextBidLakhs(room.currentBidLakhs, currentLot.basePriceLakhs, hasBidder, room.mode)
     : 0;
-  const incrementLabel = currentLot ? calcBidIncrementLabel(room.currentBidLakhs, hasBidder) : '';
+  const incrementLabel = currentLot
+    ? calcBidIncrementLabel(room.currentBidLakhs, hasBidder, room.mode)
+    : '';
 
   let bidDisabledReason: string | null = null;
   if (!myParticipant) bidDisabledReason = 'Spectator Mode';
   else if (room.status !== 'live' || !currentLot) bidDisabledReason = 'Bidding Paused';
   else if (room.currentBidderTeam === myParticipant.teamCode) bidDisabledReason = 'Highest Bid Held';
-  else if (myParticipant.squadCount >= 25) bidDisabledReason = 'Squad Full (25/25)';
+  else if (myParticipant.squadCount >= 25) bidDisabledReason = isMovies ? 'Slate Full (25/25)' : 'Squad Full (25/25)';
   else if (currentLot.isOverseas && myParticipant.overseasCount >= 8)
-    bidDisabledReason = 'Max 8 Overseas Reached';
+    bidDisabledReason = isMovies ? 'Max 8 Intl/Marvel Reached' : 'Max 8 Overseas Reached';
   else if (myParticipant.purseRemainingLakhs < nextBidLakhs) bidDisabledReason = 'Insufficient Purse';
 
   const timerPct =
@@ -806,7 +809,7 @@ export function AuctionRoomView({
                       <div>
                         <div className="text-xs font-semibold text-[#F5B82E]">Waiting Lobby</div>
                         <h2 className="font-display text-2xl sm:text-3xl font-bold text-white mt-0.5">
-                          {room.mode === 'mega' ? 'Mega Auction' : 'Mini Auction 2027'}
+                          {getModeLabel(room.mode)}
                         </h2>
                         <p className="text-xs text-[#8E9BB0] mt-1">
                           Share room code <span className="font-mono-tabular text-white font-semibold">{room.code}</span> with friends or launch with practice bots.
@@ -944,11 +947,15 @@ export function AuctionRoomView({
                                         : 'bg-rose-500/15 text-rose-300'
                                 }`}
                               >
-                                {ROLE_LABELS[currentLot.role]}
+                                  {getRoleLabel(room.mode, currentLot.role)}
                               </span>
                               <span className="text-[#8E9BB0] flex items-center gap-1">
                                 {currentLot.isOverseas && <Globe className="w-3.5 h-3.5 text-sky-400" />}
-                                <span>{currentLot.country}</span>
+                                <span>
+                                  {isMovies
+                                    ? currentLot.stats?.bowlingStyle || currentLot.country
+                                    : currentLot.country}
+                                </span>
                               </span>
                               <span className="text-[#8E9BB0] hidden sm:inline">·</span>
                               <span className="text-[#8E9BB0] truncate">{currentLot.setName}</span>
@@ -959,7 +966,10 @@ export function AuctionRoomView({
                             </h2>
 
                             <div className="text-xs text-[#8E9BB0] line-clamp-1">
-                              {currentLot.stats?.specialty || `${currentLot.stats?.battingStyle} · ${currentLot.stats?.bowlingStyle}`}
+                              {isMovies
+                                ? `${currentLot.stats?.battingStyle ?? 'Studio'} · ${currentLot.stats?.specialty ?? ''}`
+                                : currentLot.stats?.specialty ||
+                                  `${currentLot.stats?.battingStyle} · ${currentLot.stats?.bowlingStyle}`}
                             </div>
                           </div>
 
@@ -1012,29 +1022,33 @@ export function AuctionRoomView({
                             </div>
                           </div>
                           <div>
-                            <div className="text-[10px] text-[#8E9BB0]">Matches</div>
+                            <div className="text-[10px] text-[#8E9BB0]">{isMovies ? 'Year' : 'Matches'}</div>
                             <div className="font-mono-tabular text-xs font-bold text-white">
                               {currentLot.stats?.matches ?? 0}
                             </div>
                           </div>
                           <div>
                             <div className="text-[10px] text-[#8E9BB0]">
-                              {currentLot.role === 'BOWL' ? 'Wickets' : 'Runs'}
+                              {isMovies ? 'Box Office' : currentLot.role === 'BOWL' ? 'Wickets' : 'Runs'}
                             </div>
                             <div className="font-mono-tabular text-xs font-bold text-white">
-                              {currentLot.role === 'BOWL'
-                                ? currentLot.stats?.wickets ?? 0
-                                : currentLot.stats?.runs ?? 0}
+                              {isMovies
+                                ? `₹${(currentLot.stats?.runs ?? 0).toLocaleString('en-IN')} Cr`
+                                : currentLot.role === 'BOWL'
+                                  ? currentLot.stats?.wickets ?? 0
+                                  : currentLot.stats?.runs ?? 0}
                             </div>
                           </div>
                           <div>
                             <div className="text-[10px] text-[#8E9BB0]">
-                              {currentLot.role === 'BOWL' ? 'Economy' : 'Strike Rate'}
+                              {isMovies ? 'IMDb' : currentLot.role === 'BOWL' ? 'Economy' : 'Strike Rate'}
                             </div>
                             <div className="font-mono-tabular text-xs font-bold text-white">
-                              {currentLot.role === 'BOWL'
-                                ? currentLot.stats?.economy ?? 0
-                                : currentLot.stats?.strikeRate ?? 0}
+                              {isMovies
+                                ? `${currentLot.stats?.strikeRate ?? 7.5}/10`
+                                : currentLot.role === 'BOWL'
+                                  ? currentLot.stats?.economy ?? 0
+                                  : currentLot.stats?.strikeRate ?? 0}
                             </div>
                           </div>
                         </div>
@@ -1047,7 +1061,7 @@ export function AuctionRoomView({
                             </div>
                             {myParticipant && (
                               <div className="font-mono-tabular text-[10px] text-[#8E9BB0]">
-                                OS {myParticipant.overseasCount}/8 · {myParticipant.squadCount}/25
+                                {isMovies ? 'Intl' : 'OS'} {myParticipant.overseasCount}/8 · {myParticipant.squadCount}/25
                               </div>
                             )}
                           </div>
@@ -1116,13 +1130,15 @@ export function AuctionRoomView({
                               onClick={() => setShowFinishModal(true)}
                               className="flex-1 h-9 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-xs font-semibold text-emerald-300 flex items-center justify-center gap-1.5 hover:bg-emerald-500/25"
                             >
-                              <Flag className="w-3.5 h-3.5" /> Pick XI
+                              <Flag className="w-3.5 h-3.5" /> {isMovies ? 'Best 11' : 'Pick XI'}
                             </button>
                           </div>
                         )}
                       </div>
                     ) : (
-                      <div className="p-10 text-center text-sm text-[#8E9BB0]">Loading next player...</div>
+                      <div className="p-10 text-center text-sm text-[#8E9BB0]">
+                        {isMovies ? 'Loading next movie...' : 'Loading next player...'}
+                      </div>
                     )}
                   </div>
                 )}
@@ -1397,7 +1413,7 @@ export function AuctionRoomView({
                                     )}
                                   </div>
                                   <div className="text-[11px] text-[#8E9BB0] font-mono-tabular">
-                                    {FRANCHISE_MAP[team.teamCode]?.city} · {team.squadCount} players · OS {team.overseasCount}/8
+                                    {FRANCHISE_MAP[team.teamCode]?.city} · {team.squadCount} {isMovies ? 'films' : 'players'} · {isMovies ? 'Intl' : 'OS'} {team.overseasCount}/8
                                   </div>
                                 </div>
                               </div>
@@ -1419,7 +1435,7 @@ export function AuctionRoomView({
                                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono-tabular">
                                   <div className="flex items-center gap-3">
                                     <span className="text-[#8E9BB0]">
-                                      OS: <strong className="text-sky-400">{team.overseasCount}/8</strong>
+                                      {isMovies ? 'Intl:' : 'OS:'} <strong className="text-sky-400">{team.overseasCount}/8</strong>
                                     </span>
                                     <span className="text-[#8E9BB0]">
                                       Purse:{' '}
@@ -1434,7 +1450,9 @@ export function AuctionRoomView({
                                 </div>
 
                                 {teamPlayers.length === 0 ? (
-                                  <div className="text-xs text-[#8E9BB0] py-2">No players acquired yet.</div>
+                                  <div className="text-xs text-[#8E9BB0] py-2">
+                                    {isMovies ? 'No movies acquired yet.' : 'No players acquired yet.'}
+                                  </div>
                                 ) : (
                                   (['WK', 'BAT', 'AR', 'BOWL'] as PlayerRole[]).map((role) => {
                                     const list = grouped[role];
@@ -1442,7 +1460,7 @@ export function AuctionRoomView({
                                     return (
                                       <div key={role} className="space-y-1">
                                         <div className="text-[10px] font-bold text-emerald-400 tracking-wider uppercase">
-                                          {ROLE_LABELS[role]} ({list.length})
+                                          {getRoleLabel(room.mode, role)} ({list.length})
                                         </div>
                                         <div className="space-y-1">
                                           {list.map((pl) => (
@@ -1597,7 +1615,7 @@ export function AuctionRoomView({
                           <div className="text-[11px] text-[#8E9BB0]">Cannot be changed after room creation</div>
                         </div>
                         <span className="text-xs font-semibold text-[#F5B82E]">
-                          {room.mode === 'mega' ? 'Mega Auction' : 'Mini Auction 2027'}
+                          {getModeLabel(room.mode)}
                         </span>
                       </div>
 
@@ -1635,6 +1653,7 @@ export function AuctionRoomView({
                       roomId={room.id}
                       initialUsed={room.hostAiMessagesUsed}
                       initialLimit={room.hostAiMessageLimit}
+                      mode={room.mode}
                     />
                   )}
                 </div>
@@ -1648,20 +1667,25 @@ export function AuctionRoomView({
         isOpen={showPoolDrawer}
         onClose={() => setShowPoolDrawer(false)}
         players={players}
+        mode={room.mode}
       />
 
       {showFinishModal && isHost && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm sm:p-4">
           <div className="w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl bg-[#111622] border border-white/10 p-6 space-y-4 shadow-2xl">
-            <h3 className="font-display text-2xl font-bold text-white">Finish Auction &amp; Pick Playing XI?</h3>
+            <h3 className="font-display text-2xl font-bold text-white">
+              {isMovies ? 'Finish Auction & Pick Best 11?' : 'Finish Auction & Pick Playing XI?'}
+            </h3>
             <p className="text-xs text-[#9AA6BA] leading-relaxed">
-              Ending the auction now transitions all owners to the Playing XI Builder, where everyone picks their best 11 and triggers AI judging.
+              {isMovies
+                ? 'Ending the auction transitions all studio owners to build their Best 11 Movie Lineup before AI ranks the strongest slate.'
+                : 'Ending the auction now transitions all owners to the Playing XI Builder, where everyone picks their best 11 and triggers AI judging.'}
             </p>
 
             {teamsUnder11.length > 0 && (
               <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-3 text-xs text-amber-200">
-                {teamsUnder11.length} franchise(s) currently have fewer than 11 players (
-                {teamsUnder11.map((t) => t.teamCode).join(', ')}). You can auto-fill their missing slots from remaining pool players at base price so every team fields a full 11.
+                {teamsUnder11.length} franchise(s) currently have fewer than 11 {isMovies ? 'movies' : 'players'} (
+                {teamsUnder11.map((t) => t.teamCode).join(', ')}). You can auto-fill their missing slots from remaining pool titles at base price so every team fields a full 11.
               </div>
             )}
 
@@ -1673,7 +1697,11 @@ export function AuctionRoomView({
                   onClick={() => handleFinishAuction(true)}
                   className="w-full h-11 rounded-xl bg-emerald-500 text-[#080B11] font-bold text-xs hover:bg-emerald-400 disabled:opacity-50"
                 >
-                  {finishing ? 'Preparing Squads...' : 'Auto-Fill Missing Slots to 11 & Start XI Phase'}
+                  {finishing
+                    ? 'Preparing Slates...'
+                    : isMovies
+                      ? 'Auto-Fill Missing Slots to 11 & Start Lineup Phase'
+                      : 'Auto-Fill Missing Slots to 11 & Start XI Phase'}
                 </button>
               )}
 
@@ -1686,8 +1714,12 @@ export function AuctionRoomView({
                 {finishing
                   ? 'Transitioning...'
                   : totalSoldPlayers === 0
-                    ? 'Buy or Auto-Fill Players First'
-                    : 'Finish Auction & Proceed to Playing XI'}
+                    ? isMovies
+                      ? 'Buy or Auto-Fill Movies First'
+                      : 'Buy or Auto-Fill Players First'
+                    : isMovies
+                      ? 'Finish Auction & Build Best 11 Lineup'
+                      : 'Finish Auction & Proceed to Playing XI'}
               </button>
 
               <button

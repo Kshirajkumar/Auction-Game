@@ -60,11 +60,11 @@ service cloud.firestore {
         'createdAt', 'updatedAt'
       ]) &&
       data.code is string && data.code.size() >= 4 && data.code.size() <= 10 && data.code.matches('^[A-Z0-9]+$') &&
-      data.mode in ['mega', 'mini'] &&
+      data.mode in ['mega', 'mini', 'movies'] &&
       data.visibility in ['public', 'private'] &&
       data.status in ['waiting', 'live', 'paused', 'xi_selection', 'evaluating', 'completed'] &&
       data.bidTimerSeconds is int && data.bidTimerSeconds >= 3 && data.bidTimerSeconds <= 30 &&
-      data.startingPurseLakhs is int && data.startingPurseLakhs >= 1000 && data.startingPurseLakhs <= 50000 &&
+      data.startingPurseLakhs is int && data.startingPurseLakhs >= 1000 && data.startingPurseLakhs <= 2000000 &&
       data.fillBots is bool &&
       data.playingXiMaxOs is int && data.playingXiMaxOs >= 1 && data.playingXiMaxOs <= 8 &&
       data.hostUid is string && data.hostUid.size() >= 1 && data.hostUid.size() <= 128 &&
@@ -129,7 +129,7 @@ service cloud.firestore {
       data.role in ['WK', 'BAT', 'AR', 'BOWL'] &&
       data.country is string && data.country.size() >= 2 && data.country.size() <= 10 &&
       data.isOverseas is bool &&
-      data.setOrder is int && data.setOrder >= 1 && data.setOrder <= 20 &&
+      data.setOrder is int && data.setOrder >= 1 && data.setOrder <= 30 &&
       data.setName is string && data.setName.size() >= 1 && data.setName.size() <= 60 &&
       data.basePriceLakhs is int && data.basePriceLakhs >= 10 &&
       (!('soldPriceLakhs' in data) || data.soldPriceLakhs == null || (data.soldPriceLakhs is int && data.soldPriceLakhs >= 0)) &&

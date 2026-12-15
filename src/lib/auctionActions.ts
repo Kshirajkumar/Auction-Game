@@ -126,13 +126,29 @@ export function removeRoomRef(code: string): void {
 export function formatLakhs(lakhs: number): string {
   if (lakhs >= 100) {
     const cr = lakhs / 100;
-    return `${Number.isInteger(cr) ? cr.toFixed(0) : cr.toFixed(2).replace(/0$/, '')} Cr`;
+    if (Number.isInteger(cr)) {
+      return `${cr.toLocaleString('en-IN')} Cr`;
+    }
+    return `${cr
+      .toLocaleString('en-IN', { minimumFractionDigits: 1, maximumFractionDigits: 2 })
+      .replace(/\.0+$/, '')} Cr`;
   }
   return `${lakhs} L`;
 }
 
-export function calcNextBidLakhs(currentBid: number, basePrice: number, hasBidder: boolean): number {
+export function calcNextBidLakhs(
+  currentBid: number,
+  basePrice: number,
+  hasBidder: boolean,
+  mode: RoomMode = 'mega'
+): number {
   if (!hasBidder) return basePrice;
+  if (mode === 'movies') {
+    if (currentBid < 35000) return currentBid + 1000;
+    if (currentBid < 50000) return currentBid + 2000;
+    if (currentBid < 80000) return currentBid + 2500;
+    return currentBid + 5000;
+  }
   if (currentBid < 100) return currentBid + 5;
   if (currentBid < 200) return currentBid + 10;
   if (currentBid < 500) return currentBid + 20;
@@ -140,8 +156,18 @@ export function calcNextBidLakhs(currentBid: number, basePrice: number, hasBidde
   return currentBid + 50;
 }
 
-export function calcBidIncrementLabel(currentBid: number, hasBidder: boolean): string {
+export function calcBidIncrementLabel(
+  currentBid: number,
+  hasBidder: boolean,
+  mode: RoomMode = 'mega'
+): string {
   if (!hasBidder) return 'BASE';
+  if (mode === 'movies') {
+    if (currentBid < 35000) return '+10 Cr';
+    if (currentBid < 50000) return '+20 Cr';
+    if (currentBid < 80000) return '+25 Cr';
+    return '+50 Cr';
+  }
   if (currentBid < 100) return '+5L';
   if (currentBid < 200) return '+10L';
   if (currentBid < 500) return '+20L';
@@ -174,7 +200,8 @@ export async function createAuctionRoom(params: {
   const uid = getPlayerUid();
 
   const code = generateRoomCode();
-  const startingPurseLakhs = params.mode === 'mini' ? 13000 : 12000;
+  const startingPurseLakhs =
+    params.mode === 'movies' ? 650000 : params.mode === 'mini' ? 13000 : 12000;
   const cleanName = params.hostName.trim().slice(0, 40);
   const seededPlayers = buildRoomPlayerSeed(params.mode);
 
@@ -209,27 +236,29 @@ export async function createAuctionRoom(params: {
     handleFirestoreError(err, OperationType.CREATE, `rooms/${code}`);
   }
 
-  // Seed players & participants in batches (<= 450 ops per batch)
-  const batch = writeBatch(db);
+  // Seed players & participants in chunked batches (<= 400 ops per batch)
+  const ops: Array<(b: ReturnType<typeof writeBatch>) => void> = [];
 
   for (const pl of seededPlayers) {
     const pRef = doc(db, 'rooms', code, 'players', pl.playerKey);
-    batch.set(pRef, {
-      roomId: code,
-      playerKey: pl.playerKey,
-      name: pl.name,
-      role: pl.role,
-      country: pl.country,
-      isOverseas: pl.isOverseas,
-      setOrder: pl.setOrder,
-      setName: pl.setName,
-      basePriceLakhs: pl.basePriceLakhs,
-      soldPriceLakhs: pl.status === 'retained' ? (pl.soldPriceLakhs ?? pl.basePriceLakhs) : null,
-      soldToTeam: pl.status === 'retained' ? (pl.soldToTeam ?? null) : null,
-      status: pl.status,
-      stats: pl.stats,
-      sortOrder: pl.sortOrder,
-    });
+    ops.push((b) =>
+      b.set(pRef, {
+        roomId: code,
+        playerKey: pl.playerKey,
+        name: pl.name,
+        role: pl.role,
+        country: pl.country,
+        isOverseas: pl.isOverseas,
+        setOrder: pl.setOrder,
+        setName: pl.setName,
+        basePriceLakhs: pl.basePriceLakhs,
+        soldPriceLakhs: pl.status === 'retained' ? (pl.soldPriceLakhs ?? pl.basePriceLakhs) : null,
+        soldToTeam: pl.status === 'retained' ? (pl.soldToTeam ?? null) : null,
+        status: pl.status,
+        stats: pl.stats,
+        sortOrder: pl.sortOrder,
+      })
+    );
   }
 
   const calcRetainedForTeam = (tCode: TeamCode) => {
@@ -245,57 +274,69 @@ export async function createAuctionRoom(params: {
 
   // Host participant
   const hostStats = calcRetainedForTeam(params.hostTeamCode);
-  batch.set(doc(db, 'rooms', code, 'participants', params.hostTeamCode), {
-    roomId: code,
-    uid,
-    displayName: cleanName,
-    teamCode: params.hostTeamCode,
-    isHost: true,
-    isBot: false,
-    ...hostStats,
-    playingXi: [],
-    xiConfirmed: false,
-    joinedAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
+  ops.push((b) =>
+    b.set(doc(db, 'rooms', code, 'participants', params.hostTeamCode), {
+      roomId: code,
+      uid,
+      displayName: cleanName,
+      teamCode: params.hostTeamCode,
+      isHost: true,
+      isBot: false,
+      ...hostStats,
+      playingXi: [],
+      xiConfirmed: false,
+      joinedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
 
   // Optional Practice Bots
   if (params.fillBots) {
     for (const f of FRANCHISES) {
       if (f.code === params.hostTeamCode) continue;
       const botStats = calcRetainedForTeam(f.code);
-      batch.set(doc(db, 'rooms', code, 'participants', f.code), {
-        roomId: code,
-        uid: `bot_${f.code.toLowerCase()}`,
-        displayName: `${f.city} Bot`,
-        teamCode: f.code,
-        isHost: false,
-        isBot: true,
-        ...botStats,
-        playingXi: [],
-        xiConfirmed: false,
-        joinedAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      ops.push((b) =>
+        b.set(doc(db, 'rooms', code, 'participants', f.code), {
+          roomId: code,
+          uid: `bot_${f.code.toLowerCase()}`,
+          displayName: `${f.city} Bot`,
+          teamCode: f.code,
+          isHost: false,
+          isBot: true,
+          ...botStats,
+          playingXi: [],
+          xiConfirmed: false,
+          joinedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
     }
   }
 
   // Initial system event
   const evId = makeEventId('sys');
-  batch.set(doc(db, 'rooms', code, 'events', evId), {
-    roomId: code,
-    eventType: 'system',
-    uid,
-    teamCode: params.hostTeamCode,
-    actorName: cleanName,
-    playerName: null,
-    amountLakhs: null,
-    message: `${cleanName} opened ${params.mode.toUpperCase()} Auction room ${code}`,
-    createdAt: serverTimestamp(),
-  });
+  ops.push((b) =>
+    b.set(doc(db, 'rooms', code, 'events', evId), {
+      roomId: code,
+      eventType: 'system',
+      uid,
+      teamCode: params.hostTeamCode,
+      actorName: cleanName,
+      playerName: null,
+      amountLakhs: null,
+      message: `${cleanName} opened ${params.mode.toUpperCase()} Auction room ${code}`,
+      createdAt: serverTimestamp(),
+    })
+  );
 
   try {
-    await batch.commit();
+    for (let i = 0; i < ops.length; i += 400) {
+      const batch = writeBatch(db);
+      for (const op of ops.slice(i, i + 400)) {
+        op(batch);
+      }
+      await batch.commit();
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `rooms/${code}`);
   }
@@ -307,7 +348,7 @@ export async function joinAuctionRoom(params: {
   roomCode: string;
   displayName: string;
   teamCode: TeamCode;
-}): Promise<{ code: string; teamCode: TeamCode; playerUid: string }> {
+}): Promise<{ code: string; teamCode: TeamCode; playerUid: string; mode: RoomMode }> {
   const uid = getPlayerUid();
 
   const code = params.roomCode.trim().toUpperCase();
@@ -323,12 +364,12 @@ export async function joinAuctionRoom(params: {
     .find((p) => p.uid === uid && !p.isBot);
 
   if (myExisting) {
-    return { code, teamCode: myExisting.teamCode, playerUid: uid };
+    return { code, teamCode: myExisting.teamCode, playerUid: uid, mode: 'mega' };
   }
 
   // Fetch retained stats if mini auction
   const playersSnap = await getDocs(
-    query(collection(db, 'rooms', code, 'players'), limit(200))
+    query(collection(db, 'rooms', code, 'players'), limit(400))
   );
   const retainedForTeam = playersSnap.docs
     .map((d) => d.data() as RoomPlayer)
@@ -337,11 +378,13 @@ export async function joinAuctionRoom(params: {
   const spent = retainedForTeam.reduce((acc, p) => acc + (p.soldPriceLakhs ?? 0), 0);
   const osCount = retainedForTeam.filter((p) => p.isOverseas).length;
 
+  let joinedMode: RoomMode = 'mega';
   try {
     await runTransaction(db, async (tx) => {
       const roomSnap = await tx.get(roomRef);
       if (!roomSnap.exists()) throw new Error(`Room ${code} not found`);
       const room = roomSnap.data() as AuctionRoom;
+      joinedMode = room.mode;
 
       if (!['waiting', 'live', 'paused'].includes(room.status)) {
         throw new Error('Auction has already moved past bidding.');
@@ -407,7 +450,7 @@ export async function joinAuctionRoom(params: {
     handleFirestoreError(err, OperationType.WRITE, `rooms/${code}`);
   }
 
-  return { code, teamCode: params.teamCode, playerUid: uid };
+  return { code, teamCode: params.teamCode, playerUid: uid, mode: joinedMode };
 }
 
 export async function syncRoomBots(
@@ -468,7 +511,7 @@ export async function startAuctionRoom(roomId: string): Promise<void> {
   const uid = getPlayerUid();
 
   const playersSnap = await getDocs(
-    query(collection(db, 'rooms', roomId, 'players'), limit(200))
+    query(collection(db, 'rooms', roomId, 'players'), limit(400))
   );
 
   const firstPlayer = playersSnap.docs
@@ -566,13 +609,18 @@ export async function placeAuctionBid(roomId: string, teamCode: TeamCode): Promi
       }
       // STRICT 8 OVERSEAS BUYING CAP
       if (room.currentLotSnapshot.isOverseas && bidder.overseasCount >= 8) {
-        throw new Error('Maximum 8 overseas players reached');
+        throw new Error(
+          room.mode === 'movies'
+            ? 'Maximum 8 International/Marvel films reached'
+            : 'Maximum 8 overseas players reached'
+        );
       }
 
       const nextBid = calcNextBidLakhs(
         room.currentBidLakhs,
         room.currentLotSnapshot.basePriceLakhs,
-        Boolean(room.currentBidderTeam)
+        Boolean(room.currentBidderTeam),
+        room.mode
       );
 
       if (bidder.purseRemainingLakhs < nextBid) {
@@ -898,7 +946,10 @@ export async function finishAuctionToXi(
     actorName: room.hostName,
     playerName: null,
     amountLakhs: null,
-    message: `Host ended the auction! Build your Playing XI (Max ${room.playingXiMaxOs} Overseas).`,
+    message:
+      room.mode === 'movies'
+        ? `Host ended the movie auction! Build your Best 11 Movie Lineup (Max ${room.playingXiMaxOs} International/Marvel).`
+        : `Host ended the auction! Build your Playing XI (Max ${room.playingXiMaxOs} Overseas).`,
     createdAt: serverTimestamp(),
   });
 
@@ -1021,7 +1072,7 @@ export async function resetAuctionRoom(
   }
 
   const seedMap = new Map(buildRoomPlayerSeed(room.mode).map((s) => [s.playerKey, s]));
-  const batch = writeBatch(db);
+  const ops: Array<(b: ReturnType<typeof writeBatch>) => void> = [];
 
   for (const pl of players) {
     const seed = seedMap.get(pl.playerKey);
@@ -1034,11 +1085,13 @@ export async function resetAuctionRoom(
       pl.soldPriceLakhs !== nextSoldPrice ||
       pl.soldToTeam !== nextSoldTeam
     ) {
-      batch.update(doc(db, 'rooms', room.id, 'players', pl.playerKey), {
-        status: nextStatus,
-        soldPriceLakhs: nextSoldPrice,
-        soldToTeam: nextSoldTeam,
-      });
+      ops.push((b) =>
+        b.update(doc(db, 'rooms', room.id, 'players', pl.playerKey), {
+          status: nextStatus,
+          soldPriceLakhs: nextSoldPrice,
+          soldToTeam: nextSoldTeam,
+        })
+      );
     }
   }
 
@@ -1050,42 +1103,54 @@ export async function resetAuctionRoom(
     const spent = retained.reduce((acc, s) => acc + (s.soldPriceLakhs ?? 0), 0);
     const os = retained.filter((s) => s.isOverseas).length;
 
-    batch.update(doc(db, 'rooms', room.id, 'participants', team.teamCode), {
-      purseRemainingLakhs: Math.max(0, room.startingPurseLakhs - spent),
-      squadCount: retained.length,
-      overseasCount: os,
-      playingXi: [],
-      xiConfirmed: false,
-      updatedAt: serverTimestamp(),
-    });
+    ops.push((b) =>
+      b.update(doc(db, 'rooms', room.id, 'participants', team.teamCode), {
+        purseRemainingLakhs: Math.max(0, room.startingPurseLakhs - spent),
+        squadCount: retained.length,
+        overseasCount: os,
+        playingXi: [],
+        xiConfirmed: false,
+        updatedAt: serverTimestamp(),
+      })
+    );
   }
 
-  batch.update(doc(db, 'rooms', room.id), {
-    status: 'waiting',
-    currentLotId: null,
-    currentLotSnapshot: null,
-    currentBidLakhs: 0,
-    currentBidderTeam: null,
-    currentBidderName: null,
-    lotEndsAtMs: null,
-    lastResolution: null,
-    updatedAt: serverTimestamp(),
-  });
+  ops.push((b) =>
+    b.update(doc(db, 'rooms', room.id), {
+      status: 'waiting',
+      currentLotId: null,
+      currentLotSnapshot: null,
+      currentBidLakhs: 0,
+      currentBidderTeam: null,
+      currentBidderName: null,
+      lotEndsAtMs: null,
+      lastResolution: null,
+      updatedAt: serverTimestamp(),
+    })
+  );
 
-  batch.set(doc(db, 'rooms', room.id, 'events', makeEventId('reset')), {
-    roomId: room.id,
-    eventType: 'system',
-    uid,
-    teamCode: null,
-    actorName: room.hostName,
-    playerName: null,
-    amountLakhs: null,
-    message: `${room.hostName} reset the auction room to the waiting lobby.`,
-    createdAt: serverTimestamp(),
-  });
+  ops.push((b) =>
+    b.set(doc(db, 'rooms', room.id, 'events', makeEventId('reset')), {
+      roomId: room.id,
+      eventType: 'system',
+      uid,
+      teamCode: null,
+      actorName: room.hostName,
+      playerName: null,
+      amountLakhs: null,
+      message: `${room.hostName} reset the auction room to the waiting lobby.`,
+      createdAt: serverTimestamp(),
+    })
+  );
 
   try {
-    await batch.commit();
+    for (let i = 0; i < ops.length; i += 400) {
+      const batch = writeBatch(db);
+      for (const op of ops.slice(i, i + 400)) {
+        op(batch);
+      }
+      await batch.commit();
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `rooms/${room.id}`);
   }

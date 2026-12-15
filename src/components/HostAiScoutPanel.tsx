@@ -1,25 +1,35 @@
 import { useEffect, useRef, useState } from 'react';
 import { Bot, Lock, Send, Shield } from 'lucide-react';
 import { getPlayerUid } from '../lib/auctionActions';
-import { HostAIMessage } from '../types/auction';
+import { HostAIMessage, RoomMode } from '../types/auction';
 
 interface HostAiScoutPanelProps {
   roomId: string;
+  mode?: RoomMode;
   initialUsed: number;
   initialLimit: number;
 }
 
-const QUICK_PROMPTS = [
+const IPL_QUICK_PROMPTS = [
   'Analyze my current squad balance and purse',
   'Which roles should I target in upcoming sets?',
   'Suggest my strongest Playing XI from bought players',
 ];
 
+const MOVIE_QUICK_PROMPTS = [
+  'Analyze my studio slate balance and remaining ₹ Cr purse',
+  'Which Marvel or Pan-India films should I target next?',
+  'Suggest my strongest Best 11 Movie Lineup from acquired titles',
+];
+
 export function HostAiScoutPanel({
   roomId,
+  mode = 'mega',
   initialUsed,
   initialLimit,
 }: HostAiScoutPanelProps) {
+  const isMovies = mode === 'movies';
+  const quickPrompts = isMovies ? MOVIE_QUICK_PROMPTS : IPL_QUICK_PROMPTS;
   const [messages, setMessages] = useState<HostAIMessage[]>([]);
   const [used, setUsed] = useState(initialUsed);
   const [limit, setLimit] = useState(initialLimit);
@@ -162,11 +172,13 @@ export function HostAiScoutPanel({
         ) : messages.length === 0 ? (
           <div className="space-y-3 py-4">
             <div className="rounded-xl bg-[#181F30] border border-white/8 p-3.5 text-xs text-[#9AA6BA] leading-relaxed">
-              Ask your private AI Auction Strategist about purse pacing, rival team weaknesses, overseas slot allocation, or optimal Playing XI combinations. Other players in this room cannot see or access this panel.
+              {isMovies
+                ? 'Ask your private AI Studio Strategist about ₹6,500 Cr purse pacing, rival studio weaknesses, 8-Intl/Marvel cap planning, or optimal Best 11 Movie Lineups. Other players in this room cannot see or access this panel.'
+                : 'Ask your private AI Auction Strategist about purse pacing, rival team weaknesses, overseas slot allocation, or optimal Playing XI combinations. Other players in this room cannot see or access this panel.'}
             </div>
             <div className="space-y-2">
               <div className="text-[11px] font-medium text-[#8E9BB0]">Quick Host Queries</div>
-              {QUICK_PROMPTS.map((q) => (
+              {quickPrompts.map((q) => (
                 <button
                   key={q}
                   type="button"
@@ -207,7 +219,7 @@ export function HostAiScoutPanel({
         {sending && (
           <div className="flex justify-start">
             <div className="rounded-xl bg-[#181F30] border border-white/8 px-3.5 py-2.5 text-xs text-[#8E9BB0]">
-              Analyzing room squads &amp; purses...
+              {isMovies ? 'Analyzing studio slates & purses...' : 'Analyzing room squads & purses...'}
             </div>
           </div>
         )}
@@ -236,7 +248,9 @@ export function HostAiScoutPanel({
           placeholder={
             remaining <= 0
               ? 'Host AI message quota reached (0 left)'
-              : 'Ask AI Strategist about squads, targets, or XI...'
+              : isMovies
+                ? 'Ask AI Strategist about slates, targets, or Best 11...'
+                : 'Ask AI Strategist about squads, targets, or XI...'
           }
           className="flex-1 h-10 px-3.5 rounded-xl bg-[#080B11] border border-white/10 text-xs text-white placeholder-[#5B677D] focus:outline-none focus:border-[#F5B82E] disabled:opacity-50"
         />

@@ -1,4 +1,5 @@
 import { FranchiseInfo, PlayerRole, PlayerStats, RoomMode, SeedPlayerInput, TacticalTag, TeamCode } from '../types/auction';
+import { buildMoviesSeed } from './moviesData';
 
 export const FRANCHISES: FranchiseInfo[] = [
   {
@@ -119,12 +120,56 @@ export const TACTICAL_TAGS: TacticalTag[] = [
   'Impact Sub',
 ];
 
+export const MOVIE_TACTICAL_TAGS: TacticalTag[] = [
+  'Showstopper Opener',
+  'Tentpole Blockbuster',
+  'Mass Entertainer',
+  'Multiverse Crossover',
+  'Critics Darling',
+  'Festival Headliner',
+  'Climax Thriller',
+  'Musical Phenomenon',
+  'Cult Classic',
+];
+
 export const ROLE_LABELS: Record<PlayerRole, string> = {
   WK: 'Wicket-Keeper',
   BAT: 'Batsman',
   AR: 'All-Rounder',
   BOWL: 'Bowler',
 };
+
+export const MOVIE_ROLE_LABELS: Record<PlayerRole, string> = {
+  WK: 'Pan-India / Epic',
+  BAT: 'Action / Hero',
+  AR: 'Sci-Fi / Thriller',
+  BOWL: 'Drama / Cult',
+};
+
+export const MOVIE_ROLE_SHORT_LABELS: Record<PlayerRole, string> = {
+  WK: 'EPIC',
+  BAT: 'ACT',
+  AR: 'THRL',
+  BOWL: 'DRM',
+};
+
+export function getRoleLabel(mode: RoomMode | undefined, role: PlayerRole): string {
+  return mode === 'movies' ? MOVIE_ROLE_LABELS[role] : ROLE_LABELS[role];
+}
+
+export function getRoleShortLabel(mode: RoomMode | undefined, role: PlayerRole): string {
+  return mode === 'movies' ? MOVIE_ROLE_SHORT_LABELS[role] : role;
+}
+
+export function getTacticalTagsForMode(mode: RoomMode | undefined): TacticalTag[] {
+  return mode === 'movies' ? MOVIE_TACTICAL_TAGS : TACTICAL_TAGS;
+}
+
+export function getModeLabel(mode: RoomMode | undefined): string {
+  if (mode === 'movies') return 'Movies Auction (280+ Films)';
+  if (mode === 'mini') return 'Mini Auction 2027';
+  return 'Mega Auction';
+}
 
 interface RawPlayerDef {
   key: string;
@@ -350,6 +395,9 @@ const RAW_PLAYER_CATALOG: RawPlayerDef[] = [
 ];
 
 export function buildRoomPlayerSeed(mode: RoomMode): SeedPlayerInput[] {
+  if (mode === 'movies') {
+    return buildMoviesSeed();
+  }
   let sortIdx = 1;
 
   // In Mega Auction, ALL players enter the pool as upcoming!

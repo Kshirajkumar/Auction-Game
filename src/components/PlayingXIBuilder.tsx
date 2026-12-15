@@ -15,7 +15,11 @@ import {
   Trash2,
   Wand2,
 } from 'lucide-react';
-import { FRANCHISE_MAP, TACTICAL_TAGS } from '../data/iplData';
+import {
+  FRANCHISE_MAP,
+  getRoleShortLabel,
+  getTacticalTagsForMode,
+} from '../data/iplData';
 import {
   formatLakhs,
   getPlayerUid,
@@ -76,17 +80,20 @@ export function PlayingXIBuilder({
     [myPlayers, roleFilter]
   );
 
+  const isMovies = room.mode === 'movies';
+  const tacticalTags = getTacticalTagsForMode(room.mode);
+
   const playerMap = useMemo(() => new Map(players.map((p) => [p.playerKey, p])), [players]);
 
   useEffect(() => {
     if (myParticipant && Array.isArray(myParticipant.playingXi) && myParticipant.playingXi.length > 0) {
       setXiEntries(myParticipant.playingXi);
     } else if (myPlayers.length > 0 && xiEntries.length === 0) {
-      setXiEntries(buildOptimalPlayingXI(myPlayers, room.playingXiMaxOs));
+      setXiEntries(buildOptimalPlayingXI(myPlayers, room.playingXiMaxOs, room.mode));
     }
-  }, [myParticipant?.id, myParticipant?.xiConfirmed, room.playingXiMaxOs, myPlayers.length]);
+  }, [myParticipant?.id, myParticipant?.xiConfirmed, room.playingXiMaxOs, room.mode, myPlayers.length]);
 
-  // Host automatically confirms valid Playing XI for Practice Bots
+  // Host automatically confirms valid Playing XI / Movie Lineup for Practice Bots
   useEffect(() => {
     if (!isHost || room.status !== 'xi_selection') return;
     const unconfirmedBots = participants.filter(
@@ -100,7 +107,7 @@ export function PlayingXIBuilder({
           (pl) => pl.soldToTeam === bot.teamCode && (pl.status === 'sold' || pl.status === 'retained')
         );
         if (botOwned.length === 0) continue;
-        const optimal = buildOptimalPlayingXI(botOwned, room.playingXiMaxOs);
+        const optimal = buildOptimalPlayingXI(botOwned, room.playingXiMaxOs, room.mode);
         try {
           await submitPlayingXi(room, bot.teamCode, optimal, botOwned);
         } catch {
@@ -149,8 +156,17 @@ export function PlayingXIBuilder({
       return;
     }
 
-    const defaultTag: TacticalTag =
-      player.role === 'WK'
+    const defaultTag: TacticalTag = isMovies
+      ? player.role === 'WK'
+        ? 'Tentpole Blockbuster'
+        : player.role === 'BAT'
+          ? xiEntries.length === 0
+            ? 'Showstopper Opener'
+            : 'Mass Entertainer'
+          : player.role === 'AR'
+            ? 'Climax Thriller'
+            : 'Critics Darling'
+      : player.role === 'WK'
         ? 'Finisher'
         : player.role === 'BAT'
           ? xiEntries.length < 2
@@ -312,14 +328,19 @@ export function PlayingXIBuilder({
         <div>
           <div className="flex items-center gap-2 text-xs text-[#F5B82E] font-semibold">
             <Shield className="w-4 h-4 shrink-0" />
-            <span>Playing XI Selection Phase</span>
+            <span>{isMovies ? 'Best 11 Movie Lineup Phase' : 'Playing XI Selection Phase'}</span>
           </div>
           <h2 className="font-display text-2xl sm:text-3xl font-bold text-white mt-1">
-            Build Your Championship Playing XI
+            {isMovies ? 'Build Your Blockbuster 11 Slate' : 'Build Your Championship Playing XI'}
           </h2>
           <p className="text-xs text-[#8E9BB0] mt-1">
-            Select up to 11 players, arrange batting order, assign (C) / (VC) / (WK) &amp; tactical tags. Max{' '}
-            <span className="text-white font-semibold">{room.playingXiMaxOs} Overseas</span> allowed in XI.
+            {isMovies
+              ? 'Select up to 11 movies, set release order, assign Headliner (HL) / Co-Feature (CF) / Critics Pick (CR) & slate tags. Max '
+              : 'Select up to 11 players, arrange batting order, assign (C) / (VC) / (WK) & tactical tags. Max '}
+            <span className="text-white font-semibold">
+              {room.playingXiMaxOs} {isMovies ? 'Intl / Marvel' : 'Overseas'}
+            </span>{' '}
+            allowed in 11.
           </p>
         </div>
 
@@ -327,7 +348,9 @@ export function PlayingXIBuilder({
           {isHost ? (
             <>
               <div className="rounded-xl bg-[#0C1019] border border-white/10 px-3 py-2 flex flex-wrap items-center justify-between sm:justify-start gap-2">
-                <span className="text-[11px] text-[#8E9BB0] whitespace-nowrap">Max OS in XI:</span>
+                <span className="text-[11px] text-[#8E9BB0] whitespace-nowrap">
+                  {isMovies ? 'Max Intl in 11:' : 'Max OS in XI:'}
+                </span>
                 <div className="flex items-center gap-1">
                   {[1, 2, 3, 4, 5, 6, 7, 8].map((cap) => (
                     <button
@@ -449,10 +472,10 @@ export function PlayingXIBuilder({
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-semibold text-white">
-                    Your Bought Squad ({myPlayers.length})
+                    {isMovies ? `Your Bought Movies (${myPlayers.length})` : `Your Bought Squad (${myPlayers.length})`}
                   </h3>
                   <p className="text-[11px] text-[#8E9BB0]">
-                    Tap players to add/remove from Playing XI
+                    {isMovies ? 'Tap titles to add/remove from Best 11' : 'Tap players to add/remove from Playing XI'}
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
@@ -464,7 +487,7 @@ export function PlayingXIBuilder({
                       setXiEntries([]);
                     }}
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#181F30] border border-white/10 text-xs font-medium text-[#9AA6BA] hover:text-white disabled:opacity-40 whitespace-nowrap"
-                    title="Clear XI draft"
+                    title="Clear draft"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     <span className="hidden sm:inline">Clear</span>
@@ -474,7 +497,7 @@ export function PlayingXIBuilder({
                     disabled={myParticipant.xiConfirmed}
                     onClick={() => {
                       setErrorMsg(null);
-                      setXiEntries(buildOptimalPlayingXI(myPlayers, room.playingXiMaxOs));
+                      setXiEntries(buildOptimalPlayingXI(myPlayers, room.playingXiMaxOs, room.mode));
                     }}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#181F30] border border-white/10 text-xs font-medium text-[#F5B82E] hover:border-[#F5B82E]/40 disabled:opacity-40 whitespace-nowrap"
                   >
@@ -494,7 +517,7 @@ export function PlayingXIBuilder({
                       roleFilter === r ? 'bg-[#F5B82E] text-[#080B11]' : 'text-[#8E9BB0] hover:text-white'
                     }`}
                   >
-                    {r}
+                    {r === 'ALL' ? 'ALL' : getRoleShortLabel(room.mode, r)}
                   </button>
                 ))}
               </div>
@@ -527,14 +550,16 @@ export function PlayingXIBuilder({
                         )}
                       </div>
                       <div className="text-[11px] text-[#8E9BB0] flex items-center gap-1.5 mt-0.5">
-                        <span className="text-[#F5B82E] font-semibold">{pl.role}</span>
+                        <span className="text-[#F5B82E] font-semibold">{getRoleShortLabel(room.mode, pl.role)}</span>
                         <span>·</span>
                         <span className="font-mono-tabular">RTG {pl.stats?.rating ?? 78}</span>
                         <span>·</span>
                         <span className="font-mono-tabular">
-                          {pl.role === 'BOWL'
-                            ? `${pl.stats?.wickets ?? 0}W · Econ ${pl.stats?.economy ?? 0}`
-                            : `${pl.stats?.runs ?? 0}R · SR ${pl.stats?.strikeRate ?? 0}`}
+                          {isMovies
+                            ? `${pl.stats?.matches ?? 2020} · IMDb ${pl.stats?.strikeRate ?? 7.5}`
+                            : pl.role === 'BOWL'
+                              ? `${pl.stats?.wickets ?? 0}W · Econ ${pl.stats?.economy ?? 0}`
+                              : `${pl.stats?.runs ?? 0}R · SR ${pl.stats?.strikeRate ?? 0}`}
                         </span>
                       </div>
                     </div>
@@ -552,7 +577,7 @@ export function PlayingXIBuilder({
                               : 'bg-white/10 text-white'
                         }`}
                       >
-                        {isSelected ? 'IN XI' : osBlocked ? 'OS CAP' : '+ ADD'}
+                        {isSelected ? 'IN 11' : osBlocked ? 'CAP' : '+ ADD'}
                       </span>
                     </div>
                   </button>
@@ -561,14 +586,14 @@ export function PlayingXIBuilder({
             </div>
           </div>
 
-          {/* Right: Active Playing XI Order */}
+          {/* Right: Active Playing XI / Lineup Order */}
           <div className="lg:col-span-7 rounded-2xl bg-[#111622] border border-white/10 overflow-hidden">
             <div className="px-4 sm:px-5 py-4 border-b border-white/8 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <FranchiseBadge teamCode={myParticipant.teamCode} size="sm" />
                 <div className="min-w-0">
                   <h3 className="text-sm font-semibold text-white truncate">
-                    {FRANCHISE_MAP[myParticipant.teamCode].name} — Playing XI
+                    {FRANCHISE_MAP[myParticipant.teamCode].name} — {isMovies ? 'Best 11 Lineup' : 'Playing XI'}
                   </h3>
                   <div className="text-[11px] text-[#8E9BB0] flex items-center gap-2 font-mono-tabular">
                     <span className={xiEntries.length === targetXiCount ? 'text-emerald-400' : 'text-amber-400'}>
@@ -576,7 +601,7 @@ export function PlayingXIBuilder({
                     </span>
                     <span>·</span>
                     <span className={selectedOsCount > room.playingXiMaxOs ? 'text-red-400' : 'text-sky-400'}>
-                      Overseas: {selectedOsCount}/{room.playingXiMaxOs}
+                      {isMovies ? 'Intl / Marvel' : 'Overseas'}: {selectedOsCount}/{room.playingXiMaxOs}
                     </span>
                   </div>
                 </div>
@@ -595,7 +620,7 @@ export function PlayingXIBuilder({
                     className="h-9 px-3 rounded-xl bg-[#181F30] border border-white/10 text-xs font-medium text-white hover:border-[#F5B82E]/40 flex items-center gap-1.5 disabled:opacity-50"
                   >
                     <Edit3 className="w-3.5 h-3.5" />
-                    <span>{unlocking ? 'Unlocking...' : 'Edit XI'}</span>
+                    <span>{unlocking ? 'Unlocking...' : isMovies ? 'Edit Lineup' : 'Edit XI'}</span>
                   </button>
                 </div>
               ) : (
@@ -606,7 +631,11 @@ export function PlayingXIBuilder({
                   className="w-full sm:w-auto h-10 px-4 rounded-xl bg-[#F5B82E] text-[#080B11] text-xs font-bold flex items-center justify-center gap-2 hover:bg-[#f7c54f] disabled:opacity-40 transition-colors whitespace-nowrap"
                 >
                   <Play className="w-3.5 h-3.5 fill-current" />
-                  {submitting ? 'Confirming...' : 'Confirm Playing XI'}
+                  {submitting
+                    ? 'Confirming...'
+                    : isMovies
+                      ? 'Confirm Best 11 Lineup'
+                      : 'Confirm Playing XI'}
                 </button>
               )}
             </div>
@@ -614,7 +643,9 @@ export function PlayingXIBuilder({
             <div className="divide-y divide-white/6">
               {xiEntries.length === 0 ? (
                 <div className="py-12 text-center text-xs text-[#8E9BB0]">
-                  Select players from your bought squad to construct your Playing XI.
+                  {isMovies
+                    ? 'Select films from your acquired studio slate to build your Best 11 Lineup.'
+                    : 'Select players from your bought squad to construct your Playing XI.'}
                 </div>
               ) : (
                 xiEntries.map((entry, idx) => {
@@ -635,18 +666,23 @@ export function PlayingXIBuilder({
                             {pl.isOverseas && <Globe className="w-3.5 h-3.5 text-sky-400 shrink-0" />}
                             {entry.isCaptain && (
                               <span className="text-[10px] font-bold text-[#F5B82E] flex items-center gap-0.5 shrink-0">
-                                <Crown className="w-3 h-3" />C
+                                <Crown className="w-3 h-3" />
+                                {isMovies ? 'HL' : 'C'}
                               </span>
                             )}
                             {entry.isViceCaptain && (
-                              <span className="text-[10px] font-bold text-sky-400 shrink-0">VC</span>
+                              <span className="text-[10px] font-bold text-sky-400 shrink-0">
+                                {isMovies ? 'CF' : 'VC'}
+                              </span>
                             )}
                             {entry.isWicketKeeper && (
-                              <span className="text-[10px] font-bold text-emerald-400 shrink-0">WK</span>
+                              <span className="text-[10px] font-bold text-emerald-400 shrink-0">
+                                {isMovies ? 'CR' : 'WK'}
+                              </span>
                             )}
                           </div>
                           <div className="text-[11px] text-[#8E9BB0] truncate">
-                            {pl.role} · {pl.stats?.specialty ?? pl.country}
+                            {getRoleShortLabel(room.mode, pl.role)} · {pl.stats?.specialty ?? pl.country}
                           </div>
                         </div>
                       </div>
@@ -661,9 +697,9 @@ export function PlayingXIBuilder({
                               ? 'bg-[#F5B82E] text-[#080B11]'
                               : 'bg-[#181F30] text-[#8E9BB0] hover:text-white'
                           }`}
-                          title="Assign Captain"
+                          title={isMovies ? 'Assign Headliner' : 'Assign Captain'}
                         >
-                          C
+                          {isMovies ? 'HL' : 'C'}
                         </button>
                         <button
                           type="button"
@@ -674,9 +710,9 @@ export function PlayingXIBuilder({
                               ? 'bg-sky-400 text-[#080B11]'
                               : 'bg-[#181F30] text-[#8E9BB0] hover:text-white'
                           }`}
-                          title="Assign Vice-Captain"
+                          title={isMovies ? 'Assign Co-Feature' : 'Assign Vice-Captain'}
                         >
-                          VC
+                          {isMovies ? 'CF' : 'VC'}
                         </button>
                         <button
                           type="button"
@@ -687,9 +723,9 @@ export function PlayingXIBuilder({
                               ? 'bg-emerald-400 text-[#080B11]'
                               : 'bg-[#181F30] text-[#8E9BB0] hover:text-white'
                           }`}
-                          title="Assign Wicket-Keeper"
+                          title={isMovies ? 'Assign Critics Pick' : 'Assign Wicket-Keeper'}
                         >
-                          WK
+                          {isMovies ? 'CR' : 'WK'}
                         </button>
 
                         <select
@@ -698,7 +734,7 @@ export function PlayingXIBuilder({
                           onChange={(e) => setTag(pl.playerKey, e.target.value as TacticalTag)}
                           className="h-7 px-2 rounded bg-[#080B11] border border-white/12 text-[11px] text-white focus:outline-none focus:border-[#F5B82E]"
                         >
-                          {TACTICAL_TAGS.map((tag) => (
+                          {tacticalTags.map((tag) => (
                             <option key={tag} value={tag}>
                               {tag}
                             </option>
@@ -736,7 +772,9 @@ export function PlayingXIBuilder({
 
             {!hasViceCaptain && xiEntries.length >= 2 && !myParticipant.xiConfirmed && (
               <div className="px-4 py-2.5 bg-amber-500/10 border-t border-amber-500/20 text-[11px] text-amber-300">
-                Tip: Assign a Vice-Captain (VC) and Wicket-Keeper (WK) for stronger AI evaluation synergy.
+                {isMovies
+                  ? 'Tip: Assign a Co-Feature (CF) and Critics Pick (CR) for stronger AI slate evaluation synergy.'
+                  : 'Tip: Assign a Vice-Captain (VC) and Wicket-Keeper (WK) for stronger AI evaluation synergy.'}
               </div>
             )}
           </div>

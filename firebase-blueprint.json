@@ -6,7 +6,7 @@
       "type": "object",
       "properties": {
         "code": { "type": "string", "minLength": 4, "maxLength": 10, "pattern": "^[A-Z0-9]+$" },
-        "mode": { "type": "string", "enum": ["mega", "mini"] },
+        "mode": { "type": "string", "enum": ["mega", "mini", "movies"] },
         "visibility": { "type": "string", "enum": ["public", "private"] },
         "status": {
           "type": "string",

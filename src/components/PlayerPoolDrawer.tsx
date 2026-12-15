@@ -1,26 +1,36 @@
 import { useMemo, useState } from 'react';
 import { Globe, Search, X } from 'lucide-react';
+import { getRoleShortLabel } from '../data/iplData';
 import { formatLakhs } from '../lib/auctionActions';
-import { PlayerRole, RoomPlayer } from '../types/auction';
+import { PlayerRole, RoomMode, RoomPlayer } from '../types/auction';
 import { FranchiseBadge } from './FranchiseBadge';
 
 interface PlayerPoolDrawerProps {
   isOpen: boolean;
   onClose: () => void;
   players: RoomPlayer[];
+  mode?: RoomMode;
 }
 
-export function PlayerPoolDrawer({ isOpen, onClose, players }: PlayerPoolDrawerProps) {
+export function PlayerPoolDrawer({ isOpen, onClose, players, mode = 'mega' }: PlayerPoolDrawerProps) {
   const [statusFilter, setStatusFilter] = useState<'upcoming' | 'sold' | 'unsold' | 'retained'>('upcoming');
   const [roleFilter, setRoleFilter] = useState<'ALL' | PlayerRole>('ALL');
   const [search, setSearch] = useState('');
+
+  const isMovies = mode === 'movies';
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return players
       .filter((p) => p.status === statusFilter)
       .filter((p) => (roleFilter === 'ALL' ? true : p.role === roleFilter))
-      .filter((p) => (!q ? true : p.name.toLowerCase().includes(q) || p.setName.toLowerCase().includes(q)))
+      .filter((p) =>
+        !q
+          ? true
+          : p.name.toLowerCase().includes(q) ||
+            p.setName.toLowerCase().includes(q) ||
+            (p.stats?.bowlingStyle ?? '').toLowerCase().includes(q)
+      )
       .sort((a, b) => a.sortOrder - b.sortOrder);
   }, [players, statusFilter, roleFilter, search]);
 
@@ -38,13 +48,19 @@ export function PlayerPoolDrawer({ isOpen, onClose, players }: PlayerPoolDrawerP
       <div className="w-full sm:max-w-2xl max-h-[85vh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-[#111622] border border-white/10 shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between px-5 py-4 border-b border-white/8">
           <div>
-            <h3 className="text-base font-semibold text-white">Auction Player Pool</h3>
-            <p className="text-xs text-[#8E9BB0]">Browse upcoming lots, sold signings, and unsold players</p>
+            <h3 className="text-base font-semibold text-white">
+              {isMovies ? 'Movie Catalog & Slate Pool' : 'Auction Player Pool'}
+            </h3>
+            <p className="text-xs text-[#8E9BB0]">
+              {isMovies
+                ? 'Browse upcoming movies, sold acquisitions, and unsold titles'
+                : 'Browse upcoming lots, sold signings, and unsold players'}
+            </p>
           </div>
           <button
             onClick={onClose}
             className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-[#8E9BB0] hover:text-white hover:bg-white/5"
-            aria-label="Close player pool"
+            aria-label={isMovies ? 'Close movie pool' : 'Close player pool'}
           >
             <X className="w-5 h-5" />
           </button>
@@ -72,7 +88,7 @@ export function PlayerPoolDrawer({ isOpen, onClose, players }: PlayerPoolDrawerP
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search player or set..."
+                placeholder={isMovies ? 'Search movie, industry, or set...' : 'Search player or set...'}
                 className="w-full h-10 pl-9 pr-3 rounded-xl bg-[#080B11] border border-white/10 text-xs text-white placeholder-[#5B677D] focus:outline-none focus:border-[#F5B82E]"
               />
             </div>
@@ -86,7 +102,7 @@ export function PlayerPoolDrawer({ isOpen, onClose, players }: PlayerPoolDrawerP
                     roleFilter === r ? 'bg-white text-[#080B11]' : 'text-[#8E9BB0] hover:text-white'
                   }`}
                 >
-                  {r}
+                  {r === 'ALL' ? 'ALL' : getRoleShortLabel(mode, r)}
                 </button>
               ))}
             </div>
@@ -95,7 +111,9 @@ export function PlayerPoolDrawer({ isOpen, onClose, players }: PlayerPoolDrawerP
 
         <div className="flex-1 overflow-y-auto divide-y divide-white/6">
           {filtered.length === 0 ? (
-            <div className="py-12 text-center text-xs text-[#8E9BB0]">No players match this filter.</div>
+            <div className="py-12 text-center text-xs text-[#8E9BB0]">
+              {isMovies ? 'No movies match this filter.' : 'No players match this filter.'}
+            </div>
           ) : (
             filtered.map((pl) => (
               <div key={pl.id} className="px-5 py-3 flex items-center justify-between gap-3">
@@ -103,17 +121,22 @@ export function PlayerPoolDrawer({ isOpen, onClose, players }: PlayerPoolDrawerP
                   <div className="flex items-center gap-2">
                     <span className="text-sm font-semibold text-white truncate">{pl.name}</span>
                     {pl.isOverseas && (
-                      <Globe className="w-3.5 h-3.5 text-sky-400 shrink-0" aria-label="Overseas" />
+                      <Globe
+                        className="w-3.5 h-3.5 text-sky-400 shrink-0"
+                        aria-label={isMovies ? 'International / Marvel' : 'Overseas'}
+                      />
                     )}
                   </div>
-                  <div className="text-[11px] text-[#8E9BB0] flex items-center gap-1.5 mt-0.5">
-                    <span className="text-[#F5B82E] font-medium">{pl.role}</span>
+                  <div className="text-[11px] text-[#8E9BB0] flex flex-wrap items-center gap-1.5 mt-0.5">
+                    <span className="text-[#F5B82E] font-medium">{getRoleShortLabel(mode, pl.role)}</span>
                     <span>·</span>
-                    <span>{pl.country}</span>
+                    <span>{isMovies ? (pl.stats?.bowlingStyle || pl.country) : pl.country}</span>
                     <span>·</span>
                     <span>{pl.setName}</span>
                     <span>·</span>
-                    <span className="font-mono-tabular">RTG {pl.stats?.rating ?? 80}</span>
+                    <span className="font-mono-tabular">
+                      {isMovies ? `IMDb ${pl.stats?.strikeRate ?? 7.5}` : `RTG ${pl.stats?.rating ?? 80}`}
+                    </span>
                   </div>
                 </div>
 

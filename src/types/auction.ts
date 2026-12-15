@@ -4,7 +4,7 @@ export type TeamCode = 'MI' | 'CSK' | 'RCB' | 'KKR' | 'DC' | 'PBKS' | 'RR' | 'SR
 
 export type PlayerRole = 'WK' | 'BAT' | 'AR' | 'BOWL';
 
-export type RoomMode = 'mega' | 'mini';
+export type RoomMode = 'mega' | 'mini' | 'movies';
 export type RoomVisibility = 'public' | 'private';
 export type RoomStatus = 'waiting' | 'live' | 'paused' | 'xi_selection' | 'evaluating' | 'completed';
 
@@ -57,7 +57,16 @@ export type TacticalTag =
   | 'Death Bowler'
   | 'Spin Spearhead'
   | 'All-Round Pivot'
-  | 'Impact Sub';
+  | 'Impact Sub'
+  | 'Showstopper Opener'
+  | 'Tentpole Blockbuster'
+  | 'Mass Entertainer'
+  | 'Multiverse Crossover'
+  | 'Critics Darling'
+  | 'Festival Headliner'
+  | 'Climax Thriller'
+  | 'Musical Phenomenon'
+  | 'Cult Classic';
 
 export interface PlayingXIEntry {
   playerId: string;

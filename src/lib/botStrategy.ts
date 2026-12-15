@@ -1,5 +1,5 @@
 import { calcNextBidLakhs } from './auctionActions';
-import { AuctionRoom, PlayingXIEntry, RoomParticipant, RoomPlayer, TacticalTag } from '../types/auction';
+import { AuctionRoom, PlayingXIEntry, RoomMode, RoomParticipant, RoomPlayer, TacticalTag } from '../types/auction';
 
 export function pickBotBidder(
   room: AuctionRoom,
@@ -9,8 +9,9 @@ export function pickBotBidder(
 ): RoomParticipant | null {
   if (room.status !== 'live') return null;
 
+  const isMovies = room.mode === 'movies';
   const hasBidder = Boolean(room.currentBidderTeam);
-  const nextBid = calcNextBidLakhs(room.currentBidLakhs, lot.basePriceLakhs, hasBidder);
+  const nextBid = calcNextBidLakhs(room.currentBidLakhs, lot.basePriceLakhs, hasBidder, room.mode);
 
   const candidates: Array<{ bot: RoomParticipant; score: number }> = [];
 
@@ -20,9 +21,9 @@ export function pickBotBidder(
     if (p.squadCount >= 25) continue;
     if (lot.isOverseas && p.overseasCount >= 8) continue;
 
-    // Keep minimum reserve for up to 11 players so bot can field an XI
+    // Keep minimum reserve for up to 11 slots so bot can field a full Best 11
     const slotsToMin11 = Math.max(0, 11 - p.squadCount - 1);
-    const reserveLakhs = slotsToMin11 * 30;
+    const reserveLakhs = slotsToMin11 * (isMovies ? 25000 : 30);
     if (p.purseRemainingLakhs - nextBid < reserveLakhs) continue;
 
     const owned = allPlayers.filter(
@@ -31,18 +32,31 @@ export function pickBotBidder(
     const roleCount = owned.filter((pl) => pl.role === lot.role).length;
 
     const rating = lot.stats?.rating ?? 78;
-    const purseFactor = Math.min(1.45, Math.max(0.45, p.purseRemainingLakhs / 6000));
     let fairCeiling = lot.basePriceLakhs;
+    let purseFactor = 1;
 
-    if (rating >= 92) fairCeiling = 1600 + (rating - 92) * 240;
-    else if (rating >= 87) fairCeiling = 900 + (rating - 87) * 140;
-    else if (rating >= 82) fairCeiling = 380 + (rating - 82) * 95;
-    else if (rating >= 78) fairCeiling = 120 + (rating - 78) * 55;
-    else fairCeiling = 60;
+    if (isMovies) {
+      purseFactor = Math.min(1.4, Math.max(0.55, p.purseRemainingLakhs / 350000));
+      if (rating >= 96) fairCeiling = Math.max(lot.basePriceLakhs * 1.9, 85000);
+      else if (rating >= 92) fairCeiling = Math.max(lot.basePriceLakhs * 1.65, 65000);
+      else if (rating >= 87) fairCeiling = Math.round(lot.basePriceLakhs * 1.42);
+      else if (rating >= 82) fairCeiling = Math.round(lot.basePriceLakhs * 1.24);
+      else fairCeiling = Math.round(lot.basePriceLakhs * 1.1);
 
-    if (lot.role === 'WK' && roleCount === 0) fairCeiling *= 1.35;
-    else if (lot.role === 'WK' && roleCount >= 3) fairCeiling *= 0.45;
-    else if (roleCount >= 6) fairCeiling *= 0.5;
+      if (lot.role === 'WK' && roleCount === 0) fairCeiling *= 1.25;
+      else if (roleCount >= 5) fairCeiling *= 0.6;
+    } else {
+      purseFactor = Math.min(1.45, Math.max(0.45, p.purseRemainingLakhs / 6000));
+      if (rating >= 92) fairCeiling = 1600 + (rating - 92) * 240;
+      else if (rating >= 87) fairCeiling = 900 + (rating - 87) * 140;
+      else if (rating >= 82) fairCeiling = 380 + (rating - 82) * 95;
+      else if (rating >= 78) fairCeiling = 120 + (rating - 78) * 55;
+      else fairCeiling = 60;
+
+      if (lot.role === 'WK' && roleCount === 0) fairCeiling *= 1.35;
+      else if (lot.role === 'WK' && roleCount >= 3) fairCeiling *= 0.45;
+      else if (roleCount >= 6) fairCeiling *= 0.5;
+    }
 
     const seed = (p.teamCode.charCodeAt(0) * 31 + lot.name.length * 17) % 25;
     const adjustedCeiling = Math.round(fairCeiling * purseFactor * (0.88 + seed / 100));
@@ -60,10 +74,12 @@ export function pickBotBidder(
 
 export function buildOptimalPlayingXI(
   ownedPlayers: RoomPlayer[],
-  maxOverseas: number
+  maxOverseas: number,
+  mode: RoomMode = 'mega'
 ): PlayingXIEntry[] {
   if (ownedPlayers.length === 0) return [];
 
+  const isMovies = mode === 'movies';
   const targetCount = Math.min(11, ownedPlayers.length);
   const sorted = [...ownedPlayers].sort((a, b) => (b.stats?.rating ?? 75) - (a.stats?.rating ?? 75));
 
@@ -119,17 +135,14 @@ export function buildOptimalPlayingXI(
     }
   }
 
-  const roleWeight: Record<RoomPlayer['role'], number> = {
-    BAT: 1,
-    WK: 2,
-    AR: 3,
-    BOWL: 4,
-  };
+  const roleWeight: Record<RoomPlayer['role'], number> = isMovies
+    ? { WK: 1, BAT: 2, AR: 3, BOWL: 4 }
+    : { BAT: 1, WK: 2, AR: 3, BOWL: 4 };
 
   const ordered = [...chosen].sort((a, b) => {
     const rw = roleWeight[a.role] - roleWeight[b.role];
     if (rw !== 0) return rw;
-    return (b.stats?.strikeRate ?? 120) - (a.stats?.strikeRate ?? 120);
+    return (b.stats?.rating ?? 80) - (a.stats?.rating ?? 80);
   });
 
   const byRating = [...ordered].sort((a, b) => (b.stats?.rating ?? 75) - (a.stats?.rating ?? 75));
@@ -138,6 +151,14 @@ export function buildOptimalPlayingXI(
   const wkPlayer = ordered.find((pl) => pl.role === 'WK') ?? ordered[0];
 
   const assignTag = (pl: RoomPlayer, idx: number): TacticalTag => {
+    if (isMovies) {
+      if (idx === 0) return 'Showstopper Opener';
+      if (pl.isOverseas && pl.role === 'WK') return 'Multiverse Crossover';
+      if (pl.role === 'WK') return 'Tentpole Blockbuster';
+      if (pl.role === 'BAT') return 'Mass Entertainer';
+      if (pl.role === 'AR') return 'Climax Thriller';
+      return (pl.stats?.batAvg ?? 80) >= 90 ? 'Critics Darling' : 'Cult Classic';
+    }
     if (idx < 2) return 'Opener';
     if (pl.role === 'BAT' && idx < 4) return 'Anchor';
     if (pl.role === 'WK' || (pl.role === 'BAT' && idx >= 4)) return 'Finisher';

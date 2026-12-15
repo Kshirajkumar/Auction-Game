@@ -110,14 +110,29 @@ async function fsGetDoc(cfg: FirebaseAppletConfig, docPath: string) {
   return fromFsDoc(json);
 }
 
-async function fsListSubcollection(cfg: FirebaseAppletConfig, colPath: string, pageSize = 200) {
-  const res = await fetch(`${fsBaseUrl(cfg)}/${colPath}?pageSize=${pageSize}`);
-  if (!res.ok) {
-    const txt = await res.text();
-    throw new Error(`Firestore LIST ${colPath} failed (${res.status}): ${txt}`);
-  }
-  const json = (await res.json()) as { documents?: Array<{ name?: string; fields?: Record<string, FsValue> }> };
-  return (json.documents ?? []).map(fromFsDoc);
+async function fsListSubcollection(cfg: FirebaseAppletConfig, colPath: string, pageSize = 400) {
+  const docs: Array<Record<string, unknown>> = [];
+  let pageToken: string | undefined;
+
+  do {
+    const params = new URLSearchParams({ pageSize: String(pageSize) });
+    if (pageToken) params.set('pageToken', pageToken);
+    const res = await fetch(`${fsBaseUrl(cfg)}/${colPath}?${params.toString()}`);
+    if (!res.ok) {
+      const txt = await res.text();
+      throw new Error(`Firestore LIST ${colPath} failed (${res.status}): ${txt}`);
+    }
+    const json = (await res.json()) as {
+      documents?: Array<{ name?: string; fields?: Record<string, FsValue> }>;
+      nextPageToken?: string;
+    };
+    for (const d of json.documents ?? []) {
+      docs.push(fromFsDoc(d));
+    }
+    pageToken = json.nextPageToken;
+  } while (pageToken && docs.length < 1000);
+
+  return docs;
 }
 
 async function fsCommitWrites(
@@ -212,7 +227,7 @@ async function createServer() {
       const [room, participants, players, history] = await Promise.all([
         fsGetDoc(cfg, `rooms/${roomId}`),
         fsListSubcollection(cfg, `rooms/${roomId}/participants`, 20),
-        fsListSubcollection(cfg, `rooms/${roomId}/players`, 200),
+        fsListSubcollection(cfg, `rooms/${roomId}/players`, 400),
         fsListSubcollection(cfg, `rooms/${roomId}/hostAiMessages`, 100),
       ]);
 
@@ -229,6 +244,15 @@ async function createServer() {
       }
 
       const nextUsed = used + 1;
+      const isMovies = String(room.mode) === 'movies';
+      const roleShort = (r: unknown) => {
+        if (!isMovies) return String(r ?? 'BAT');
+        if (r === 'WK') return 'EPIC';
+        if (r === 'BAT') return 'ACT';
+        if (r === 'AR') return 'THRL';
+        return 'DRM';
+      };
+      const fmtVal = (lakhs: unknown) => `₹${(Number(lakhs ?? 0) / 100).toFixed(2)}Cr`;
 
       const hostTeam = participants.find((p) => p.uid === hostUid);
       const currentLot = room.currentLotSnapshot as Record<string, unknown> | null;
@@ -238,15 +262,24 @@ async function createServer() {
         .slice(0, 12)
         .map((pl) => {
           const stats = (pl.stats ?? {}) as Record<string, unknown>;
+          if (isMovies) {
+            return `${pl.name} (${roleShort(pl.role)}, ${stats.bowlingStyle ?? pl.country}, Base ${fmtVal(pl.basePriceLakhs)}, BoxOffice ₹${stats.runs ?? 0}Cr, IMDb ${stats.strikeRate ?? 7.5}, Rating ${stats.rating ?? 80})`;
+          }
           return `${pl.name} (${pl.role}, ${pl.country}, Base ₹${pl.basePriceLakhs}L, Rating ${stats.rating ?? 80})`;
         });
 
       const teamSummaries = participants.map((p) => {
         const owned = players
           .filter((pl) => pl.soldToTeam === p.teamCode && (pl.status === 'sold' || pl.status === 'retained'))
-          .map((pl) => `${pl.name}(${pl.role}${pl.isOverseas ? '/OS' : ''},₹${pl.soldPriceLakhs}L)`);
+          .map((pl) =>
+            isMovies
+              ? `${pl.name}(${roleShort(pl.role)}${pl.isOverseas ? '/INTL' : ''},${fmtVal(pl.soldPriceLakhs)})`
+              : `${pl.name}(${pl.role}${pl.isOverseas ? '/OS' : ''},₹${pl.soldPriceLakhs}L)`
+          );
         const purseCr = (Number(p.purseRemainingLakhs ?? 0) / 100).toFixed(2);
-        return `${p.teamCode} [${p.displayName}${p.isHost ? ', HOST' : ''}${p.isBot ? ', BOT' : ''}]: Purse ₹${purseCr}Cr, Squad ${p.squadCount}/25, OS ${p.overseasCount}/8 | Players: ${owned.join(', ') || 'None'}`;
+        return isMovies
+          ? `${p.teamCode} [${p.displayName}${p.isHost ? ', HOST' : ''}${p.isBot ? ', BOT' : ''}]: Purse ₹${purseCr}Cr, Slate ${p.squadCount}/25, Intl/Marvel ${p.overseasCount}/8 | Films: ${owned.join(', ') || 'None'}`
+          : `${p.teamCode} [${p.displayName}${p.isHost ? ', HOST' : ''}${p.isBot ? ', BOT' : ''}]: Purse ₹${purseCr}Cr, Squad ${p.squadCount}/25, OS ${p.overseasCount}/8 | Players: ${owned.join(', ') || 'None'}`;
       });
 
       const recentHistory = history
@@ -255,20 +288,28 @@ async function createServer() {
         .map((m) => `${m.role === 'user' ? 'Host' : 'AI Scout'}: ${m.content}`)
         .join('\n');
 
-      const systemInstruction = [
-        'You are an elite IPL Cricket Auction Analyst & Tactical Director advising ONLY the Room Host.',
-        'Provide sharp, concise, data-driven cricket insights using real IPL auction strategy (purse management, overseas caps, role balance, batting/bowling depth, Playing XI combinations).',
-        'Keep responses crisp and under 180 words unless detailed comparison is requested.',
-      ].join(' ');
+      const systemInstruction = isMovies
+        ? [
+            'You are an elite Film Studio Acquisition Strategist & Box Office Director advising ONLY the Room Host.',
+            'Provide sharp, concise, data-driven insights for a high-stakes Movies Auction (₹6,500 Cr studio purse, ₹250 Cr+ minimum film bids, max 8 International/Marvel buys, Pan-Indian + Marvel genre balance, Worldwide Box Office ₹Cr, IMDb ratings, and Best 11 Movie Lineup construction).',
+            'Keep responses crisp and under 180 words unless detailed comparison is requested.',
+          ].join(' ')
+        : [
+            'You are an elite IPL Cricket Auction Analyst & Tactical Director advising ONLY the Room Host.',
+            'Provide sharp, concise, data-driven cricket insights using real IPL auction strategy (purse management, overseas caps, role balance, batting/bowling depth, Playing XI combinations).',
+            'Keep responses crisp and under 180 words unless detailed comparison is requested.',
+          ].join(' ');
 
       const contextBlock = [
-        `Room ${room.code} | Mode: ${String(room.mode).toUpperCase()} | Status: ${room.status} | Playing XI Max OS: ${room.playingXiMaxOs}`,
-        `Host Franchise: ${hostTeam?.teamCode ?? 'N/A'}`,
+        `Room ${room.code} | Mode: ${String(room.mode).toUpperCase()} | Status: ${room.status} | ${isMovies ? 'Best 11 Max Intl/Marvel' : 'Playing XI Max OS'}: ${room.playingXiMaxOs}`,
+        `Host ${isMovies ? 'Studio Seat' : 'Franchise'}: ${hostTeam?.teamCode ?? 'N/A'}`,
         currentLot
-          ? `Current Lot: ${currentLot.name} (${currentLot.role}, ${currentLot.country}, Base ₹${currentLot.basePriceLakhs}L, Current Bid ₹${room.currentBidLakhs}L by ${room.currentBidderTeam ?? 'None'})`
+          ? isMovies
+            ? `Current Film on Hammer: ${currentLot.name} (${roleShort(currentLot.role)}, ${currentLot.country}, Base ${fmtVal(currentLot.basePriceLakhs)}, Current Bid ${fmtVal(room.currentBidLakhs)} by ${room.currentBidderTeam ?? 'None'})`
+            : `Current Lot: ${currentLot.name} (${currentLot.role}, ${currentLot.country}, Base ₹${currentLot.basePriceLakhs}L, Current Bid ₹${room.currentBidLakhs}L by ${room.currentBidderTeam ?? 'None'})`
           : 'No active lot on the hammer.',
-        `Upcoming Players Sample: ${upcomingTop.join('; ') || 'None'}`,
-        `Franchise Standings:\n${teamSummaries.join('\n')}`,
+        `Upcoming ${isMovies ? 'Movies' : 'Players'} Sample: ${upcomingTop.join('; ') || 'None'}`,
+        `${isMovies ? 'Studio' : 'Franchise'} Standings:\n${teamSummaries.join('\n')}`,
         recentHistory ? `Recent Conversation:\n${recentHistory}` : '',
         `Host Question: ${cleanMessage}`,
       ]
@@ -355,7 +396,7 @@ async function createServer() {
       const [room, participants, players] = await Promise.all([
         fsGetDoc(cfg, `rooms/${roomId}`),
         fsListSubcollection(cfg, `rooms/${roomId}/participants`, 20),
-        fsListSubcollection(cfg, `rooms/${roomId}/players`, 200),
+        fsListSubcollection(cfg, `rooms/${roomId}/players`, 400),
       ]);
 
       if (String(room.hostUid) !== hostUid) {
@@ -363,16 +404,19 @@ async function createServer() {
         return;
       }
 
+      const isMovies = String(room.mode) === 'movies';
       const activeTeams = participants.filter((p) => Number(p.squadCount ?? 0) > 0);
       if (activeTeams.length === 0) {
-        res.status(400).json({ error: 'No franchises with players to evaluate' });
+        res.status(400).json({
+          error: isMovies ? 'No studios with acquired films to evaluate' : 'No franchises with players to evaluate',
+        });
         return;
       }
 
       const unconfirmed = activeTeams.filter((p) => !p.xiConfirmed);
       if (unconfirmed.length > 0) {
         res.status(400).json({
-          error: `Waiting for ${unconfirmed.map((u) => u.teamCode).join(', ')} to confirm their Playing XI`,
+          error: `Waiting for ${unconfirmed.map((u) => u.teamCode).join(', ')} to confirm their ${isMovies ? 'Best 11 Movie Lineup' : 'Playing XI'}`,
         });
         return;
       }
@@ -391,6 +435,12 @@ async function createServer() {
       ]);
 
       const playerById = new Map(players.map((pl) => [String(pl.playerKey), pl]));
+      const movieRoleShort = (r: unknown) => {
+        if (r === 'WK') return 'EPIC';
+        if (r === 'BAT') return 'ACT';
+        if (r === 'AR') return 'THRL';
+        return 'DRM';
+      };
 
       const teamDossiers = activeTeams.map((team) => {
         const xiEntries = Array.isArray(team.playingXi)
@@ -410,6 +460,18 @@ async function createServer() {
             const p = playerById.get(entry.playerId);
             if (!p) return null;
             const s = (p.stats ?? {}) as Record<string, unknown>;
+            if (isMovies) {
+              const badges = [
+                entry.isCaptain ? 'HEADLINER' : '',
+                entry.isViceCaptain ? 'CO-FEATURE' : '',
+                entry.isWicketKeeper ? 'CRITICS-PICK' : '',
+                entry.tacticalTag || '',
+              ]
+                .filter(Boolean)
+                .join(', ');
+              return `#${entry.battingOrder} ${p.name} [${movieRoleShort(p.role)}, ${s.bowlingStyle ?? p.country}${p.isOverseas ? ' - INTL/MARVEL' : ''}] (${badges || 'Standard'}) | Metrics: Year ${s.matches ?? 2020}, Worldwide Box Office ₹${s.runs ?? 0}Cr, Critics ${s.batAvg ?? 75}%, IMDb ${s.strikeRate ?? 7.5}/10, Studio "${s.battingStyle ?? ''}", Genre "${s.specialty ?? ''}", Rating ${s.rating ?? 78}`;
+            }
+
             const badges = [
               entry.isCaptain ? 'CAPTAIN' : '',
               entry.isViceCaptain ? 'VICE-CAPTAIN' : '',
@@ -423,22 +485,33 @@ async function createServer() {
           .filter(Boolean);
 
         const purseCr = (Number(team.purseRemainingLakhs ?? 0) / 100).toFixed(2);
-        return `FRANCHISE ${team.teamCode} (Owner: ${team.displayName}${team.isBot ? ' [BOT]' : ''}, Purse Left: ₹${purseCr} Cr, Total Squad: ${team.squadCount}):\n${detailedXI.join('\n')}`;
+        return isMovies
+          ? `STUDIO ${team.teamCode} (Owner: ${team.displayName}${team.isBot ? ' [BOT]' : ''}, Purse Left: ₹${purseCr} Cr, Total Films: ${team.squadCount}):\n${detailedXI.join('\n')}`
+          : `FRANCHISE ${team.teamCode} (Owner: ${team.displayName}${team.isBot ? ' [BOT]' : ''}, Purse Left: ₹${purseCr} Cr, Total Squad: ${team.squadCount}):\n${detailedXI.join('\n')}`;
       });
 
-      const prompt = [
-        `Evaluate and rank all ${activeTeams.length} IPL franchises based strictly on their confirmed Playing XI, player career stats, batting order logic, bowling options, wicketkeeping, captaincy/vice-captaincy, tactical tags, and squad balance.`,
-        `Max Overseas Rule in Playing XI for this room: ${room.playingXiMaxOs}.`,
-        `Ensure every franchise in the input list appears exactly once in the rankings sorted from rank 1 (best) to rank ${activeTeams.length}.`,
-        teamDossiers.join('\n\n'),
-      ].join('\n\n');
+      const prompt = isMovies
+        ? [
+            `Evaluate and rank all ${activeTeams.length} Studios based strictly on their confirmed Best 11 Movie Lineup, worldwide box office gross (₹ Cr), IMDb & critics scores, Marvel/International vs Pan-Indian film diversity, slot ordering (showstopper opener to climax thriller), Headliner/Co-Feature/Critics-Pick assignments, and genre tags.`,
+            `Max International/Marvel Movies allowed in Best 11 for this room: ${room.playingXiMaxOs}.`,
+            `Score mapping for the JSON fields: battingScore = Box Office Draw (0-100), bowlingScore = Critics & IMDb Prestige (0-100), balanceScore = Genre & Pan-India/Marvel Balance (0-100), leadershipScore = Headliner & Star Power Synergy (0-100), mvpPlayer = Blockbuster Pick film title.`,
+            `Ensure every studio in the input list appears exactly once in the rankings sorted from rank 1 (best) to rank ${activeTeams.length}.`,
+            teamDossiers.join('\n\n'),
+          ].join('\n\n')
+        : [
+            `Evaluate and rank all ${activeTeams.length} IPL franchises based strictly on their confirmed Playing XI, player career stats, batting order logic, bowling options, wicketkeeping, captaincy/vice-captaincy, tactical tags, and squad balance.`,
+            `Max Overseas Rule in Playing XI for this room: ${room.playingXiMaxOs}.`,
+            `Ensure every franchise in the input list appears exactly once in the rankings sorted from rank 1 (best) to rank ${activeTeams.length}.`,
+            teamDossiers.join('\n\n'),
+          ].join('\n\n');
 
       const response = await ai.models.generateContent({
         model: 'gemini-4-hydrogen',
         contents: prompt,
         config: {
-          systemInstruction:
-            'You are an authoritative IPL Cricket Analytics Panel judging Playing XIs built from a live auction. Score fairly, reward genuine T20 tactical balance (powerplay aggression, middle-overs spin, death bowling, finishing depth, authentic batting order), and penalize missing wicketkeepers or fewer than 5 credible bowling options.',
+          systemInstruction: isMovies
+            ? 'You are an authoritative Film Critics & Global Box Office Syndicate Panel judging Best 11 Movie Lineups built from a live studio auction. Score fairly, reward genuine theatrical blockbuster firepower, IMDb/critics prestige, Pan-Indian + Marvel diversity, strong Headliner/Co-Feature/Critics-Pick selections, and penalize one-dimensional slates or missing Headliner anchors. Output exact JSON matching the schema.'
+            : 'You are an authoritative IPL Cricket Analytics Panel judging Playing XIs built from a live auction. Score fairly, reward genuine T20 tactical balance (powerplay aggression, middle-overs spin, death bowling, finishing depth, authentic batting order), and penalize missing wicketkeepers or fewer than 5 credible bowling options.',
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,

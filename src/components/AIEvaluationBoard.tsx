@@ -66,6 +66,8 @@ export function AIEvaluationBoard({
     }
   };
 
+  const isMovies = room.mode === 'movies';
+
   if (room.status === 'evaluating') {
     return (
       <div className="rounded-2xl bg-[#111622] border border-white/10 p-8 sm:p-12 text-center space-y-4">
@@ -73,10 +75,12 @@ export function AIEvaluationBoard({
           <Sparkles className="w-7 h-7 animate-pulse" />
         </div>
         <h2 className="font-display text-2xl sm:text-3xl font-bold text-white">
-          AI Analytics Panel Judging Playing XIs...
+          {isMovies ? 'AI Box Office & Critics Panel Judging Best 11...' : 'AI Analytics Panel Judging Playing XIs...'}
         </h2>
         <p className="text-xs sm:text-sm text-[#8E9BB0] max-w-md mx-auto">
-          Evaluating batting depth, powerplay &amp; death bowling, spin options, captaincy, and career stats across all franchises.
+          {isMovies
+            ? 'Evaluating worldwide box office firepower, IMDb & critics acclaim, genre & Pan-India/Marvel balance, and Headliner strength across all studios.'
+            : 'Evaluating batting depth, powerplay & death bowling, spin options, captaincy, and career stats across all franchises.'}
         </p>
       </div>
     );
@@ -113,7 +117,11 @@ export function AIEvaluationBoard({
           <div className="space-y-2">
             <div className="inline-flex items-center gap-2 text-xs font-bold text-[#F5B82E]">
               <Trophy className="w-4 h-4 shrink-0" />
-              <span>AI Championship Verdict · Rank #1 Best Playing XI</span>
+              <span>
+                {isMovies
+                  ? 'AI Box Office & Critics Verdict · Rank #1 Best 11 Movie Lineup'
+                  : 'AI Championship Verdict · Rank #1 Best Playing XI'}
+              </span>
             </div>
             <h2 className="font-display text-2xl sm:text-3xl lg:text-4xl font-extrabold text-white text-balance">
               {evalData.tournamentHeadline}
@@ -142,7 +150,7 @@ export function AIEvaluationBoard({
                 </div>
               </div>
               <div className="text-right min-w-0">
-                <div className="text-[11px] text-[#8E9BB0]">MVP Pick</div>
+                <div className="text-[11px] text-[#8E9BB0]">{isMovies ? 'Blockbuster Pick' : 'MVP Pick'}</div>
                 <div className="text-xs font-semibold text-white truncate">{champion.mvpPlayer}</div>
               </div>
             </div>
@@ -214,12 +222,12 @@ export function AIEvaluationBoard({
                       </div>
                     </div>
 
-                    <button
+                      <button
                       type="button"
                       onClick={() => setExpandedTeam(isExpanded ? null : entry.teamCode)}
                       className="px-3 py-2 rounded-lg bg-[#181F30] border border-white/10 text-xs font-medium text-white flex items-center gap-1.5 hover:border-white/25 whitespace-nowrap"
                     >
-                      <span>View XI</span>
+                      <span>{isMovies ? 'View Best 11' : 'View XI'}</span>
                       {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                     </button>
                   </div>
@@ -229,10 +237,10 @@ export function AIEvaluationBoard({
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3 pt-1">
                   {[
-                    { label: 'Batting', val: entry.battingScore },
-                    { label: 'Bowling', val: entry.bowlingScore },
-                    { label: 'Balance', val: entry.balanceScore },
-                    { label: 'Leadership', val: entry.leadershipScore },
+                    { label: isMovies ? 'Box Office' : 'Batting', val: entry.battingScore },
+                    { label: isMovies ? 'Critics Appeal' : 'Bowling', val: entry.bowlingScore },
+                    { label: isMovies ? 'Genre Balance' : 'Balance', val: entry.balanceScore },
+                    { label: isMovies ? 'Star Power' : 'Leadership', val: entry.leadershipScore },
                   ].map((metric) => (
                     <div key={metric.label} className="rounded-xl bg-[#0C1019] border border-white/6 p-2.5 sm:p-3">
                       <div className="flex items-center justify-between text-[11px] mb-1.5">
@@ -275,7 +283,9 @@ export function AIEvaluationBoard({
               {isExpanded && (
                 <div className="border-t border-white/8 bg-[#0C1019] p-4">
                   <div className="text-xs font-semibold text-[#8E9BB0] mb-3">
-                    Submitted Playing XI ({xiList.length} players)
+                    {isMovies
+                      ? `Submitted Best 11 Movie Lineup (${xiList.length} films)`
+                      : `Submitted Playing XI (${xiList.length} players)`}
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                     {xiList.map((item) => {

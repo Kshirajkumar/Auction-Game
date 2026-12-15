@@ -17,7 +17,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { FRANCHISES, FRANCHISE_MAP } from '../data/iplData';
+import { FRANCHISES, FRANCHISE_MAP, getModeLabel } from '../data/iplData';
 import {
   createAuctionRoom,
   fetchPublicRooms,
@@ -112,7 +112,7 @@ export function LobbyView({
       saveRoomRef({
         code: res.code,
         teamCode: res.teamCode,
-        mode: 'mega',
+        mode: res.mode,
         displayName: cleanName,
         playerId: res.playerUid,
         lastVisitedAt: new Date().toISOString(),
@@ -284,22 +284,22 @@ export function LobbyView({
             </h1>
 
             <p className="text-sm sm:text-base text-[#9AA6BA] leading-relaxed max-w-xl">
-              Outbid rival franchise owners in real time, manage your ₹120 Cr purse under strict 8-overseas squad caps, draft your best Playing XI, and let AI rank the championship contenders.
+              Outbid rival owners in real time across IPL Cricket (Mega &amp; Mini) or the new 280+ Film Movies Auction, build your Best 11 under strict caps, and let AI rank the winner.
             </p>
 
             {/* Clean Typographic Metric Strip */}
             <div className="grid grid-cols-3 gap-3 sm:gap-4 pt-2 border-t border-white/8">
               <div>
-                <div className="font-mono-tabular text-xl sm:text-2xl font-bold text-white">10</div>
-                <div className="text-[11px] sm:text-xs text-[#8E9BB0]">IPL Franchises</div>
+                <div className="font-mono-tabular text-xl sm:text-2xl font-bold text-white">3 Modes</div>
+                <div className="text-[11px] sm:text-xs text-[#8E9BB0]">Mega · Mini · Movies</div>
               </div>
               <div>
-                <div className="font-mono-tabular text-xl sm:text-2xl font-bold text-[#F5B82E]">130+</div>
-                <div className="text-[11px] sm:text-xs text-[#8E9BB0]">Rated Stars &amp; Stats</div>
+                <div className="font-mono-tabular text-xl sm:text-2xl font-bold text-[#F5B82E]">280+</div>
+                <div className="text-[11px] sm:text-xs text-[#8E9BB0]">Marvel &amp; Indian Films</div>
               </div>
               <div>
                 <div className="font-mono-tabular text-xl sm:text-2xl font-bold text-emerald-400">8 Max</div>
-                <div className="text-[11px] sm:text-xs text-[#8E9BB0]">Overseas Buy Cap</div>
+                <div className="text-[11px] sm:text-xs text-[#8E9BB0]">Overseas / Intl Cap</div>
               </div>
             </div>
 
@@ -600,6 +600,30 @@ export function LobbyView({
                               </div>
                               {mode === 'mega' && <Check className="w-5 h-5 text-[#F5B82E] shrink-0" />}
                             </button>
+
+                            <button
+                              type="button"
+                              onClick={() => setMode('movies')}
+                              className={`w-full text-left rounded-xl p-3.5 sm:p-4 border transition-all flex items-center justify-between gap-3 ${
+                                mode === 'movies'
+                                  ? 'bg-[#181F30] border-[#F5B82E] ring-1 ring-[#F5B82E]/40'
+                                  : 'bg-[#0C1019] border-white/8 hover:border-white/20'
+                              }`}
+                            >
+                              <div>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-semibold text-white text-sm">Movies Auction Edition</span>
+                                  <span className="text-[11px] font-medium text-sky-400">280+ Films · High Purse</span>
+                                </div>
+                                <p className="text-xs text-[#8E9BB0] mt-1">
+                                  Bid on every Marvel film &amp; pan-Indian blockbusters across Bollywood, Tollywood, Kollywood &amp; more.
+                                </p>
+                                <div className="text-xs text-emerald-400 font-mono-tabular mt-1.5">
+                                  ₹6,500 Cr purse · Min ₹250 Cr per movie · Max 8 Marvel/Intl
+                                </div>
+                              </div>
+                              {mode === 'movies' && <Check className="w-5 h-5 text-[#F5B82E] shrink-0" />}
+                            </button>
                           </div>
                         </div>
 
@@ -693,7 +717,7 @@ export function LobbyView({
                             Back
                           </button>
                           <div className="flex items-center gap-2 text-xs text-[#8E9BB0]">
-                            <span>{mode === 'mega' ? 'Mega Auction' : 'Mini Auction 2027'}</span>
+                            <span>{getModeLabel(mode)}</span>
                             <span aria-hidden="true">·</span>
                             <span className="text-white">{selectedFranchise.city}</span>
                           </div>
