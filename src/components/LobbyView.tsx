@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Bot,
+  Car,
   Check,
   Clapperboard,
   Globe,
@@ -53,7 +54,16 @@ export function LobbyView({
 
   const [displayName, setDisplayName] = useState<string>(() => getSavedDisplayName());
   const [selectedTeam, setSelectedTeam] = useState<TeamCode>('MI');
-  const [mode, setMode] = useState<RoomMode>('movies');
+  const [mode, setMode] = useState<RoomMode>(() => {
+    if (typeof window !== 'undefined') {
+      const p = new URLSearchParams(window.location.search);
+      const m = p.get('mode');
+      if (m === 'motors' || m === 'movies' || m === 'mega' || m === 'mini') {
+        return m as RoomMode;
+      }
+    }
+    return 'movies';
+  });
   const [bidTimer, setBidTimer] = useState<number>(8);
   const [xiMaxOs, setXiMaxOs] = useState<number>(4);
   const [fillBots, setFillBots] = useState<boolean>(true);
@@ -71,6 +81,7 @@ export function LobbyView({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const isMovies = mode === 'movies';
+  const isMotors = mode === 'motors';
 
   const loadPublicRooms = async () => {
     setLoadingRooms(true);
@@ -134,7 +145,7 @@ export function LobbyView({
   const handleStep1Next = () => {
     if (!validateName()) return;
     if (joinCodeInput.trim().length >= 4) {
-      handleJoinByCode(joinCodeInput.trim().toUpperCase(), selectedTeam, isMovies);
+      handleJoinByCode(joinCodeInput.trim().toUpperCase(), selectedTeam, isMovies || isMotors);
       return;
     }
     setStep(2);
@@ -156,7 +167,7 @@ export function LobbyView({
               roomCode: candidate.code,
               displayName: cleanName,
               teamCode: selectedTeam,
-              autoAssignSeat: mode === 'movies',
+              autoAssignSeat: mode === 'movies' || mode === 'motors',
             });
             saveRoomRef({
               code: joined.code,
@@ -281,12 +292,12 @@ export function LobbyView({
           <div className="lg:col-span-6 space-y-4 sm:space-y-6 lg:pt-3">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] sm:text-xs text-[#8E9BB0]">
               <span className="text-[#F5B82E] font-semibold">
-                {isMovies ? 'Cinema Bidding Edition' : '2027 Cricket Broadcast Edition'}
+                {isMovies ? 'Cinema Bidding Edition' : isMotors ? 'Supercars & Superbikes Edition' : '2027 Cricket Broadcast Edition'}
               </span>
               <span aria-hidden="true">·</span>
               <span>Real-Time Multiplayer</span>
               <span aria-hidden="true">·</span>
-              <span>{isMovies ? 'AI Box Office Judge' : 'AI Squad Judging'}</span>
+              <span>{isMovies ? 'AI Box Office Judge' : isMotors ? 'AI Garage Power Judge' : 'AI Squad Judging'}</span>
             </div>
 
             {isMovies ? (
@@ -312,6 +323,32 @@ export function LobbyView({
                   <div>
                     <div className="font-mono-tabular text-xl sm:text-2xl font-bold text-emerald-400">8 Max</div>
                     <div className="text-[11px] sm:text-xs text-[#8E9BB0]">Marvel / Intl Cap</div>
+                  </div>
+                </div>
+              </>
+            ) : isMotors ? (
+              <>
+                <h1 className="font-display text-3xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-white leading-[1.03] text-balance">
+                  Outbid Friends for Legendary{' '}
+                  <span className="text-[#F5B82E]">Cars &amp; Bikes</span>
+                </h1>
+
+                <p className="text-sm sm:text-base text-[#9AA6BA] leading-relaxed max-w-xl">
+                  Enter your name and jump straight into a 260+ vehicle auction spanning Ferrari, Lamborghini, Bugatti, Kawasaki Ninja, Ducati, Hayabusa, and Indian beasts like Thar, Scorpio &amp; Bullet—then build your 11-vehicle master garage for AI power rating.
+                </p>
+
+                <div className="grid grid-cols-3 gap-3 sm:gap-4 pt-3 border-t border-white/8">
+                  <div>
+                    <div className="font-mono-tabular text-xl sm:text-2xl font-bold text-white">269 Motors</div>
+                    <div className="text-[11px] sm:text-xs text-[#8E9BB0]">Hypercars · Bikes · Indian Beasts</div>
+                  </div>
+                  <div>
+                    <div className="font-mono-tabular text-xl sm:text-2xl font-bold text-[#F5B82E]">₹250 Cr</div>
+                    <div className="text-[11px] sm:text-xs text-[#8E9BB0]">Starting Garage Purse</div>
+                  </div>
+                  <div>
+                    <div className="font-mono-tabular text-xl sm:text-2xl font-bold text-emerald-400">8 Max</div>
+                    <div className="text-[11px] sm:text-xs text-[#8E9BB0]">Global Exotic Cap</div>
                   </div>
                 </div>
               </>
@@ -485,10 +522,10 @@ export function LobbyView({
                           <div className="flex items-center justify-between mb-2">
                             <label className="text-xs font-semibold text-white">1. Choose Game Mode</label>
                             <span className="text-[11px] font-medium text-[#F5B82E]">
-                              {isMovies ? 'Cinema Catalog' : 'IPL Cricket'}
+                              {isMovies ? 'Cinema Catalog' : isMotors ? 'Supercars & Bikes' : 'IPL Cricket'}
                             </span>
                           </div>
-                          <div className="grid grid-cols-3 gap-2">
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                             <button
                               type="button"
                               onClick={() => setMode('movies')}
@@ -504,6 +541,24 @@ export function LobbyView({
                               </div>
                               <div className="text-[10px] sm:text-[11px] text-[#8E9BB0] mt-1 leading-tight">
                                 349 Films · ₹6,500 Cr
+                              </div>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => setMode('motors')}
+                              className={`rounded-xl p-2.5 sm:p-3 border text-left transition-all ${
+                                mode === 'motors'
+                                  ? 'bg-[#181F30] border-[#F5B82E] ring-1 ring-[#F5B82E]/40'
+                                  : 'bg-[#0C1019] border-white/8 hover:border-white/20'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="text-xs sm:text-sm font-bold text-white">Cars &amp; Bikes</span>
+                                <Car className={`w-3.5 h-3.5 shrink-0 ${mode === 'motors' ? 'text-[#F5B82E]' : 'text-[#8E9BB0]'}`} />
+                              </div>
+                              <div className="text-[10px] sm:text-[11px] text-[#8E9BB0] mt-1 leading-tight">
+                                260+ Motors · ₹250 Cr
                               </div>
                             </button>
 
@@ -548,20 +603,20 @@ export function LobbyView({
                         {/* 2. PLAYER / OWNER NAME */}
                         <div>
                           <label className="block text-xs font-semibold text-white mb-1.5 sm:mb-2">
-                            {isMovies ? '2. Enter your name' : '2. Your owner name'}
+                            {isMovies ? '2. Enter your name' : isMotors ? '2. Enter your collector name' : '2. Your owner name'}
                           </label>
                           <input
                             type="text"
                             maxLength={28}
                             value={displayName}
                             onChange={(e) => setDisplayName(e.target.value)}
-                            placeholder={isMovies ? 'Enter your name (e.g. Kshiraj)' : 'Enter your name (e.g. Kshiraj)'}
+                            placeholder={isMovies ? 'Enter your name (e.g. Kshiraj)' : isMotors ? 'Enter your name (e.g. Kshiraj)' : 'Enter your name (e.g. Kshiraj)'}
                             className="w-full h-11 px-3.5 sm:px-4 rounded-xl bg-[#080B11] border border-white/12 text-white placeholder-[#5B677D] text-sm focus:outline-none focus:border-[#F5B82E]"
                           />
                         </div>
 
                         {/* 3. IPL FRANCHISE PICKER — ONLY SHOWN IN IPL MODES */}
-                        {!isMovies ? (
+                        {!isMovies && !isMotors ? (
                           <div>
                             <div className="flex items-center justify-between mb-2">
                               <label className="text-xs font-semibold text-white">3. Pick your IPL franchise</label>
@@ -593,6 +648,11 @@ export function LobbyView({
                                 );
                               })}
                             </div>
+                          </div>
+                        ) : isMotors ? (
+                          <div className="rounded-xl bg-[#0C1019] border border-white/8 px-3.5 py-3 text-xs text-[#9AA6BA] leading-relaxed">
+                            <span className="text-white font-semibold">Garage Seating:</span> No cricket franchise needed—you&apos;ll automatically take the next open garage bidder seat with a{' '}
+                            <span className="text-emerald-400 font-mono-tabular font-semibold">₹250 Cr</span> budget.
                           </div>
                         ) : (
                           <div className="rounded-xl bg-[#0C1019] border border-white/8 px-3.5 py-3 text-xs text-[#9AA6BA] leading-relaxed">
@@ -786,10 +846,10 @@ export function LobbyView({
                           <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/6">
                             <div>
                               <div className="text-xs font-semibold text-white">
-                                {isMovies ? 'Best 11 Intl/Marvel Cap' : 'Playing XI Overseas Cap'}
+                                {isMovies ? 'Best 11 Intl/Marvel Cap' : isMotors ? 'Best 11 Global Exotic Cap' : 'Playing XI Overseas Cap'}
                               </div>
                               <div className="text-[11px] text-[#8E9BB0]">
-                                {isMovies ? 'Max Intl/Marvel allowed in final 11' : 'Max OS allowed in final XI'}
+                                {isMovies ? 'Max Intl/Marvel allowed in final 11' : isMotors ? 'Max Global Exotics allowed in final 11' : 'Max OS allowed in final XI'}
                               </div>
                             </div>
                             <div className="flex items-center gap-1 bg-[#181F30] p-1 rounded-lg">
@@ -850,7 +910,9 @@ export function LobbyView({
                                 <div className="text-xs font-semibold text-white">
                                   {isMovies
                                     ? 'Fill Empty Studio Seats with Practice Bots'
-                                    : 'Fill Empty Franchise Seats with Practice Bots'}
+                                    : isMotors
+                                      ? 'Fill Empty Garage Seats with Practice Bots'
+                                      : 'Fill Empty Franchise Seats with Practice Bots'}
                                 </div>
                                 <div className="text-[11px] text-[#8E9BB0]">
                                   Friends can still join &amp; claim any bot seat anytime

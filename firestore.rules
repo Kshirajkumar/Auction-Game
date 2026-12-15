@@ -61,7 +61,7 @@ service cloud.firestore {
         'createdAt', 'updatedAt'
       ]) &&
       data.code is string && data.code.size() >= 4 && data.code.size() <= 10 && data.code.matches('^[A-Z0-9]+$') &&
-      data.mode in ['mega', 'mini', 'movies'] &&
+      data.mode in ['mega', 'mini', 'movies', 'motors'] &&
       data.visibility in ['public', 'private'] &&
       data.status in ['waiting', 'live', 'paused', 'xi_selection', 'evaluating', 'completed'] &&
       data.bidTimerSeconds is int && data.bidTimerSeconds >= 3 && data.bidTimerSeconds <= 30 &&
@@ -202,12 +202,13 @@ service cloud.firestore {
         existing().status != 'completed' &&
         incoming().code == existing().code &&
         incoming().mode == existing().mode &&
-        incoming().hostUid == existing().hostUid &&
         incoming().hostAiMessageLimit == existing().hostAiMessageLimit &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
           // Action 1: Owner joins room (adds self to participantUids)
           (
+            incoming().hostUid == existing().hostUid &&
+            incoming().hostName == existing().hostName &&
             incoming().diff(existing()).affectedKeys().hasOnly(['participantUids', 'updatedAt']) &&
             incoming().hostAiMessagesUsed == existing().hostAiMessagesUsed &&
             incoming().participantUids.hasAll(existing().participantUids)
@@ -215,6 +216,8 @@ service cloud.firestore {
           // Action 2: Live bid placed
           (
             existing().status == 'live' &&
+            incoming().hostUid == existing().hostUid &&
+            incoming().hostName == existing().hostName &&
             incoming().hostAiMessagesUsed == existing().hostAiMessagesUsed &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'currentBidLakhs', 'currentBidderTeam', 'currentBidderName', 'lotEndsAtMs', 'updatedAt'
@@ -223,6 +226,8 @@ service cloud.firestore {
           // Action 3: Lot resolved & queued next
           (
             existing().status == 'live' &&
+            incoming().hostUid == existing().hostUid &&
+            incoming().hostName == existing().hostName &&
             incoming().hostAiMessagesUsed == existing().hostAiMessagesUsed &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'nextLotId', 'currentLotId', 'currentLotSnapshot', 'currentBidLakhs',
@@ -231,6 +236,8 @@ service cloud.firestore {
           ) ||
           // Action 4: Room controls, settings, finish auction, reset, AI evaluation
           (
+            incoming().hostUid == existing().hostUid &&
+            incoming().hostName == existing().hostName &&
             incoming().hostAiMessagesUsed == existing().hostAiMessagesUsed &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'bidTimerSeconds', 'playingXiMaxOs', 'fillBots',
@@ -242,11 +249,29 @@ service cloud.firestore {
           ) ||
           // Action 5: Host AI Strategist quota increment (+1 strictly bounded)
           (
+            incoming().hostUid == existing().hostUid &&
+            incoming().hostName == existing().hostName &&
             incoming().diff(existing()).affectedKeys().hasOnly(['hostAiMessagesUsed', 'updatedAt']) &&
             incoming().hostAiMessagesUsed == existing().hostAiMessagesUsed + 1 &&
             incoming().hostAiMessagesUsed <= existing().hostAiMessageLimit
+          ) ||
+          // Action 6: Player leaving or transferring host to another active participant
+          (
+            incoming().hostAiMessagesUsed == existing().hostAiMessagesUsed &&
+            existing().participantUids.hasAll(incoming().participantUids) &&
+            incoming().participantUids.size() >= 1 &&
+            incoming().hostUid in existing().participantUids &&
+            incoming().hostUid in incoming().participantUids &&
+            (incoming().hostUid != existing().hostUid || incoming().hostName == existing().hostName) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'participantUids', 'hostUid', 'hostName', 'updatedAt'
+            ])
           )
         );
+
+      // Auto-delete or close room when no other human players remain
+      allow delete: if isValidId(roomId) &&
+        existing().participantUids.size() <= 1;
 
       // ----------------------------------------------------------------------
       // PARTICIPANTS (10 FRANCHISE SEATS)
@@ -275,6 +300,20 @@ service cloud.firestore {
               incoming().isBot == false &&
               incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'displayName', 'isBot', 'updatedAt'])
             ) ||
+            // Human leaving converts occupied seat into a Practice Bot
+            (
+              existing().isBot == false &&
+              incoming().isBot == true &&
+              incoming().isHost == false &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'displayName', 'isBot', 'isHost', 'updatedAt'])
+            ) ||
+            // Host role transfer between human participants
+            (
+              existing().isBot == false &&
+              incoming().isBot == false &&
+              incoming().uid == existing().uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['isHost', 'updatedAt'])
+            ) ||
             // Squad purchase update during live lot resolution or auto-top-up
             (
               incoming().uid == existing().uid &&
@@ -300,7 +339,11 @@ service cloud.firestore {
           );
 
         allow delete: if isValidId(roomId) && isValidId(teamCode) &&
-          roomExists(roomId) && existing().isBot == true && existing().squadCount == 0;
+          roomExists(roomId) && (
+            (existing().isBot == true && existing().squadCount == 0) ||
+            getRoom(roomId).data.participantUids.size() <= 1 ||
+            (existing().isBot == false && existing().squadCount == 0 && existing().uid in getRoom(roomId).data.participantUids)
+          );
       }
 
       // ----------------------------------------------------------------------
@@ -319,6 +362,9 @@ service cloud.firestore {
           incoming().roomId == existing().roomId &&
           incoming().playerKey == existing().playerKey &&
           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'soldPriceLakhs', 'soldToTeam']);
+
+        allow delete: if isValidId(roomId) && isValidId(playerId) &&
+          roomExists(roomId) && getRoom(roomId).data.participantUids.size() <= 1;
       }
 
       // ----------------------------------------------------------------------
@@ -331,6 +377,9 @@ service cloud.firestore {
         allow create: if isValidId(roomId) && isValidId(eventId) && roomExists(roomId) &&
           isValidEvent(incoming(), roomId) &&
           incoming().createdAt == request.time;
+
+        allow delete: if isValidId(roomId) && isValidId(eventId) &&
+          roomExists(roomId) && getRoom(roomId).data.participantUids.size() <= 1;
       }
 
       // ----------------------------------------------------------------------
@@ -343,6 +392,9 @@ service cloud.firestore {
         allow create: if isValidId(roomId) && isValidId(messageId) && roomExists(roomId) &&
           isValidChat(incoming(), roomId) &&
           incoming().createdAt == request.time;
+
+        allow delete: if isValidId(roomId) && isValidId(messageId) &&
+          roomExists(roomId) && getRoom(roomId).data.participantUids.size() <= 1;
       }
 
       // ----------------------------------------------------------------------
@@ -356,6 +408,9 @@ service cloud.firestore {
           isValidHostAiMessage(incoming(), roomId) &&
           incoming().uid == getRoom(roomId).data.hostUid &&
           incoming().createdAt == request.time;
+
+        allow delete: if isValidId(roomId) && isValidId(messageId) &&
+          roomExists(roomId) && getRoom(roomId).data.participantUids.size() <= 1;
       }
     }
   }

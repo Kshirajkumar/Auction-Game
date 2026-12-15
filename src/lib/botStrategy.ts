@@ -10,6 +10,7 @@ export function pickBotBidder(
   if (room.status !== 'live') return null;
 
   const isMovies = room.mode === 'movies';
+  const isMotors = room.mode === 'motors';
   const hasBidder = Boolean(room.currentBidderTeam);
   const nextBid = calcNextBidLakhs(room.currentBidLakhs, lot.basePriceLakhs, hasBidder, room.mode);
 
@@ -23,7 +24,7 @@ export function pickBotBidder(
 
     // Keep minimum reserve for up to 11 slots so bot can field a full Best 11
     const slotsToMin11 = Math.max(0, 11 - p.squadCount - 1);
-    const reserveLakhs = slotsToMin11 * (isMovies ? 25000 : 30);
+    const reserveLakhs = slotsToMin11 * (isMovies ? 25000 : isMotors ? 50 : 30);
     if (p.purseRemainingLakhs - nextBid < reserveLakhs) continue;
 
     const owned = allPlayers.filter(
@@ -44,6 +45,17 @@ export function pickBotBidder(
       else fairCeiling = Math.round(lot.basePriceLakhs * 1.1);
 
       if (lot.role === 'WK' && roleCount === 0) fairCeiling *= 1.25;
+      else if (roleCount >= 5) fairCeiling *= 0.6;
+    } else if (isMotors) {
+      purseFactor = Math.min(1.4, Math.max(0.5, p.purseRemainingLakhs / 18000));
+      if (rating >= 96) fairCeiling = Math.max(lot.basePriceLakhs * 1.8, 1600);
+      else if (rating >= 92) fairCeiling = Math.max(lot.basePriceLakhs * 1.5, 950);
+      else if (rating >= 87) fairCeiling = Math.round(lot.basePriceLakhs * 1.35);
+      else if (rating >= 82) fairCeiling = Math.round(lot.basePriceLakhs * 1.2);
+      else fairCeiling = Math.round(lot.basePriceLakhs * 1.1);
+
+      if (lot.role === 'WK' && roleCount === 0) fairCeiling *= 1.3;
+      else if (lot.role === 'BOWL' && roleCount === 0) fairCeiling *= 1.25;
       else if (roleCount >= 5) fairCeiling *= 0.6;
     } else {
       purseFactor = Math.min(1.45, Math.max(0.45, p.purseRemainingLakhs / 6000));
@@ -135,7 +147,8 @@ export function buildOptimalPlayingXI(
     }
   }
 
-  const roleWeight: Record<RoomPlayer['role'], number> = isMovies
+  const isMotors = mode === 'motors';
+  const roleWeight: Record<RoomPlayer['role'], number> = isMovies || isMotors
     ? { WK: 1, BAT: 2, AR: 3, BOWL: 4 }
     : { BAT: 1, WK: 2, AR: 3, BOWL: 4 };
 
@@ -158,6 +171,15 @@ export function buildOptimalPlayingXI(
       if (pl.role === 'BAT') return 'Mass Entertainer';
       if (pl.role === 'AR') return 'Climax Thriller';
       return (pl.stats?.batAvg ?? 80) >= 90 ? 'Critics Darling' : 'Cult Classic';
+    }
+    if (isMotors) {
+      if (idx === 0) return 'Garage Crown Jewel';
+      if (pl.role === 'WK') return (pl.stats?.batAvg ?? 0) >= 400 ? 'Top Speed Monster' : 'Garage Crown Jewel';
+      if (pl.role === 'BAT') return 'Track Day Weapon';
+      if (pl.role === 'AR') return 'Off-Road King';
+      if (pl.role === 'BOWL') return (pl.stats?.runs ?? 0) >= 150 ? 'Weekend Superbike' : 'Daily Cruiser';
+      if ((pl.stats?.matches ?? 2024) < 2010) return 'Vintage Collector';
+      return 'Street Sleeper';
     }
     if (idx < 2) return 'Opener';
     if (pl.role === 'BAT' && idx < 4) return 'Anchor';

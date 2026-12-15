@@ -252,10 +252,17 @@ async function createServer() {
         if (r === 'AR') return 'THRL';
         return 'DRM';
       };
+      const motorRoleShort = (r: unknown) => {
+        if (r === 'WK') return 'HYPER';
+        if (r === 'BAT') return 'SPORT';
+        if (r === 'AR') return 'SUV';
+        return 'MOTO';
+      };
       const fmtVal = (lakhs: unknown) => `₹${(Number(lakhs ?? 0) / 100).toFixed(2)}Cr`;
 
       const hostTeam = participants.find((p) => p.uid === hostUid);
       const currentLot = room.currentLotSnapshot as Record<string, unknown> | null;
+      const isMotors = String(room.mode) === 'motors';
       const upcomingTop = players
         .filter((pl) => pl.status === 'upcoming')
         .sort((a, b) => Number(a.sortOrder ?? 0) - Number(b.sortOrder ?? 0))
@@ -264,6 +271,9 @@ async function createServer() {
           const stats = (pl.stats ?? {}) as Record<string, unknown>;
           if (isMovies) {
             return `${pl.name} (${roleShort(pl.role)}, ${stats.bowlingStyle ?? pl.country}, Base ${fmtVal(pl.basePriceLakhs)}, BoxOffice ₹${stats.runs ?? 0}Cr, IMDb ${stats.strikeRate ?? 7.5}, Rating ${stats.rating ?? 80})`;
+          }
+          if (isMotors) {
+            return `${pl.name} (${motorRoleShort(pl.role)}, ${stats.battingStyle ?? ''}, ${stats.runs ?? 0}HP, ${stats.batAvg ?? 0}km/h, 0-100: ${stats.strikeRate ?? 0}s, Base ₹${pl.basePriceLakhs}L, Rating ${stats.rating ?? 80})`;
           }
           return `${pl.name} (${pl.role}, ${pl.country}, Base ₹${pl.basePriceLakhs}L, Rating ${stats.rating ?? 80})`;
         });
@@ -274,12 +284,16 @@ async function createServer() {
           .map((pl) =>
             isMovies
               ? `${pl.name}(${roleShort(pl.role)}${pl.isOverseas ? '/INTL' : ''},${fmtVal(pl.soldPriceLakhs)})`
-              : `${pl.name}(${pl.role}${pl.isOverseas ? '/OS' : ''},₹${pl.soldPriceLakhs}L)`
+              : isMotors
+                ? `${pl.name}(${motorRoleShort(pl.role)}${pl.isOverseas ? '/IMPORT' : ''},₹${pl.soldPriceLakhs}L)`
+                : `${pl.name}(${pl.role}${pl.isOverseas ? '/OS' : ''},₹${pl.soldPriceLakhs}L)`
           );
         const purseCr = (Number(p.purseRemainingLakhs ?? 0) / 100).toFixed(2);
         return isMovies
           ? `${p.teamCode} [${p.displayName}${p.isHost ? ', HOST' : ''}${p.isBot ? ', BOT' : ''}]: Purse ₹${purseCr}Cr, Slate ${p.squadCount}/25, Intl/Marvel ${p.overseasCount}/8 | Films: ${owned.join(', ') || 'None'}`
-          : `${p.teamCode} [${p.displayName}${p.isHost ? ', HOST' : ''}${p.isBot ? ', BOT' : ''}]: Purse ₹${purseCr}Cr, Squad ${p.squadCount}/25, OS ${p.overseasCount}/8 | Players: ${owned.join(', ') || 'None'}`;
+          : isMotors
+            ? `${p.teamCode} [${p.displayName}${p.isHost ? ', HOST' : ''}${p.isBot ? ', BOT' : ''}]: Purse ₹${purseCr}Cr, Garage ${p.squadCount}/25, Exotics ${p.overseasCount}/8 | Vehicles: ${owned.join(', ') || 'None'}`
+            : `${p.teamCode} [${p.displayName}${p.isHost ? ', HOST' : ''}${p.isBot ? ', BOT' : ''}]: Purse ₹${purseCr}Cr, Squad ${p.squadCount}/25, OS ${p.overseasCount}/8 | Players: ${owned.join(', ') || 'None'}`;
       });
 
       const recentHistory = history
@@ -294,11 +308,17 @@ async function createServer() {
             'Provide sharp, concise, data-driven insights for a high-stakes Movies Auction (₹6,500 Cr studio purse, ₹250 Cr+ minimum film bids, max 8 International/Marvel buys, Pan-Indian + Marvel genre balance, Worldwide Box Office ₹Cr, IMDb ratings, and Best 11 Movie Lineup construction).',
             'Keep responses crisp and under 180 words unless detailed comparison is requested.',
           ].join(' ')
-        : [
-            'You are an elite IPL Cricket Auction Analyst & Tactical Director advising ONLY the Room Host.',
-            'Provide sharp, concise, data-driven cricket insights using real IPL auction strategy (purse management, overseas caps, role balance, batting/bowling depth, Playing XI combinations).',
-            'Keep responses crisp and under 180 words unless detailed comparison is requested.',
-          ].join(' ');
+        : isMotors
+          ? [
+              'You are an elite Supercar, Superbike & Automotive Collector Strategist advising ONLY the Room Host.',
+              'Provide sharp, concise, high-octane insights for a luxury Motors Auction (₹250 Cr garage purse, 260+ vehicles across Hypercars, Track Weapons, Superbikes, and iconic Indian beasts like Thar, Scorpio & Bullet, 0-100 times, top speeds, HP, torque, and 11-vehicle dream garage balance).',
+              'Keep responses crisp and under 180 words unless detailed comparison is requested.',
+            ].join(' ')
+          : [
+              'You are an elite IPL Cricket Auction Analyst & Tactical Director advising ONLY the Room Host.',
+              'Provide sharp, concise, data-driven cricket insights using real IPL auction strategy (purse management, overseas caps, role balance, batting/bowling depth, Playing XI combinations).',
+              'Keep responses crisp and under 180 words unless detailed comparison is requested.',
+            ].join(' ');
 
       const contextBlock = [
         `Room ${room.code} | Mode: ${String(room.mode).toUpperCase()} | Status: ${room.status} | ${isMovies ? 'Best 11 Max Intl/Marvel' : 'Playing XI Max OS'}: ${room.playingXiMaxOs}`,
@@ -405,10 +425,15 @@ async function createServer() {
       }
 
       const isMovies = String(room.mode) === 'movies';
+      const isMotors = String(room.mode) === 'motors';
       const activeTeams = participants.filter((p) => Number(p.squadCount ?? 0) > 0);
       if (activeTeams.length === 0) {
         res.status(400).json({
-          error: isMovies ? 'No studios with acquired films to evaluate' : 'No franchises with players to evaluate',
+          error: isMovies
+            ? 'No studios with acquired films to evaluate'
+            : isMotors
+              ? 'No garages with acquired vehicles to evaluate'
+              : 'No franchises with players to evaluate',
         });
         return;
       }
@@ -416,7 +441,9 @@ async function createServer() {
       const unconfirmed = activeTeams.filter((p) => !p.xiConfirmed);
       if (unconfirmed.length > 0) {
         res.status(400).json({
-          error: `Waiting for ${unconfirmed.map((u) => u.teamCode).join(', ')} to confirm their ${isMovies ? 'Best 11 Movie Lineup' : 'Playing XI'}`,
+          error: `Waiting for ${unconfirmed.map((u) => u.teamCode).join(', ')} to confirm their ${
+            isMovies ? 'Best 11 Movie Lineup' : isMotors ? '11-Vehicle Master Fleet' : 'Playing XI'
+          }`,
         });
         return;
       }
@@ -440,6 +467,12 @@ async function createServer() {
         if (r === 'BAT') return 'ACT';
         if (r === 'AR') return 'THRL';
         return 'DRM';
+      };
+      const motorRoleShort = (r: unknown) => {
+        if (r === 'WK') return 'HYPER';
+        if (r === 'BAT') return 'SPORT';
+        if (r === 'AR') return 'SUV';
+        return 'MOTO';
       };
 
       const teamDossiers = activeTeams.map((team) => {
@@ -472,6 +505,18 @@ async function createServer() {
               return `#${entry.battingOrder} ${p.name} [${movieRoleShort(p.role)}, ${s.bowlingStyle ?? p.country}${p.isOverseas ? ' - INTL/MARVEL' : ''}] (${badges || 'Standard'}) | Metrics: Year ${s.matches ?? 2020}, Worldwide Box Office ₹${s.runs ?? 0}Cr, Critics ${s.batAvg ?? 75}%, IMDb ${s.strikeRate ?? 7.5}/10, Studio "${s.battingStyle ?? ''}", Genre "${s.specialty ?? ''}", Rating ${s.rating ?? 78}`;
             }
 
+            if (isMotors) {
+              const badges = [
+                entry.isCaptain ? 'CROWN-JEWEL' : '',
+                entry.isViceCaptain ? 'TRACK-STAR' : '',
+                entry.isWicketKeeper ? 'EXOTIC' : '',
+                entry.tacticalTag || '',
+              ]
+                .filter(Boolean)
+                .join(', ');
+              return `#${entry.battingOrder} ${p.name} [${motorRoleShort(p.role)}, Brand: ${s.battingStyle ?? ''}, Cat: ${s.bowlingStyle ?? ''}${p.isOverseas ? ' - GLOBAL IMPORT' : ' - INDIA'}] (${badges || 'Fleet Vehicle'}) | Specs: Year ${s.matches ?? 2024}, HP ${s.runs ?? 0}, Top Speed ${s.batAvg ?? 0} km/h, 0-100 ${s.strikeRate ?? 0}s, Engine ${s.wickets ?? 0} cc, Torque ${s.economy ?? 0} Nm, Rating ${s.rating ?? 80}`;
+            }
+
             const badges = [
               entry.isCaptain ? 'CAPTAIN' : '',
               entry.isViceCaptain ? 'VICE-CAPTAIN' : '',
@@ -487,7 +532,9 @@ async function createServer() {
         const purseCr = (Number(team.purseRemainingLakhs ?? 0) / 100).toFixed(2);
         return isMovies
           ? `STUDIO ${team.teamCode} (Owner: ${team.displayName}${team.isBot ? ' [BOT]' : ''}, Purse Left: ₹${purseCr} Cr, Total Films: ${team.squadCount}):\n${detailedXI.join('\n')}`
-          : `FRANCHISE ${team.teamCode} (Owner: ${team.displayName}${team.isBot ? ' [BOT]' : ''}, Purse Left: ₹${purseCr} Cr, Total Squad: ${team.squadCount}):\n${detailedXI.join('\n')}`;
+          : isMotors
+            ? `GARAGE ${team.teamCode} (Owner: ${team.displayName}${team.isBot ? ' [BOT]' : ''}, Purse Left: ₹${purseCr} Cr, Total Fleet: ${team.squadCount}):\n${detailedXI.join('\n')}`
+            : `FRANCHISE ${team.teamCode} (Owner: ${team.displayName}${team.isBot ? ' [BOT]' : ''}, Purse Left: ₹${purseCr} Cr, Total Squad: ${team.squadCount}):\n${detailedXI.join('\n')}`;
       });
 
       const prompt = isMovies
@@ -498,12 +545,20 @@ async function createServer() {
             `Ensure every studio in the input list appears exactly once in the rankings sorted from rank 1 (best) to rank ${activeTeams.length}.`,
             teamDossiers.join('\n\n'),
           ].join('\n\n')
-        : [
-            `Evaluate and rank all ${activeTeams.length} IPL franchises based strictly on their confirmed Playing XI, player career stats, batting order logic, bowling options, wicketkeeping, captaincy/vice-captaincy, tactical tags, and squad balance.`,
-            `Max Overseas Rule in Playing XI for this room: ${room.playingXiMaxOs}.`,
-            `Ensure every franchise in the input list appears exactly once in the rankings sorted from rank 1 (best) to rank ${activeTeams.length}.`,
-            teamDossiers.join('\n\n'),
-          ].join('\n\n');
+        : isMotors
+          ? [
+              `Evaluate and rank all ${activeTeams.length} Garages based strictly on their confirmed 11-Vehicle Master Fleet, horsepower, acceleration (0-100 km/h), top speed, track day vs off-road vs weekend superbike balance, Crown Jewel & Track Star synergy, and collector value.`,
+              `Max Global Exotics allowed in 11-Vehicle Fleet for this room: ${room.playingXiMaxOs}.`,
+              `Score mapping for the JSON fields: battingScore = Horsepower & Top Speed Firepower (0-100), bowlingScore = Track Handling & 0-100 Acceleration (0-100), balanceScore = Garage Versatility (Supercar + Superbike + Off-Road balance) (0-100), leadershipScore = Crown Jewel Status & Collector Prestige (0-100), mvpPlayer = Flagship Crown Jewel vehicle title.`,
+              `Ensure every garage in the input list appears exactly once in the rankings sorted from rank 1 (best) to rank ${activeTeams.length}.`,
+              teamDossiers.join('\n\n'),
+            ].join('\n\n')
+          : [
+              `Evaluate and rank all ${activeTeams.length} IPL franchises based strictly on their confirmed Playing XI, player career stats, batting order logic, bowling options, wicketkeeping, captaincy/vice-captaincy, tactical tags, and squad balance.`,
+              `Max Overseas Rule in Playing XI for this room: ${room.playingXiMaxOs}.`,
+              `Ensure every franchise in the input list appears exactly once in the rankings sorted from rank 1 (best) to rank ${activeTeams.length}.`,
+              teamDossiers.join('\n\n'),
+            ].join('\n\n');
 
       const response = await ai.models.generateContent({
         model: 'gemini-4-hydrogen',
@@ -511,7 +566,9 @@ async function createServer() {
         config: {
           systemInstruction: isMovies
             ? 'You are an authoritative Film Critics & Global Box Office Syndicate Panel judging Best 11 Movie Lineups built from a live studio auction. Score fairly, reward genuine theatrical blockbuster firepower, IMDb/critics prestige, Pan-Indian + Marvel diversity, strong Headliner/Co-Feature/Critics-Pick selections, and penalize one-dimensional slates or missing Headliner anchors. Output exact JSON matching the schema.'
-            : 'You are an authoritative IPL Cricket Analytics Panel judging Playing XIs built from a live auction. Score fairly, reward genuine T20 tactical balance (powerplay aggression, middle-overs spin, death bowling, finishing depth, authentic batting order), and penalize missing wicketkeepers or fewer than 5 credible bowling options.',
+            : isMotors
+              ? 'You are an authoritative Global Automotive & Motorsport Concours Panel judging 11-Vehicle Master Garages built from a live motors auction. Score fairly, reward balanced supercar/superbike/off-road versatility, extreme hypercar horsepower, iconic Indian street beasts, and strong Crown Jewel selections. Output exact JSON matching the schema.'
+              : 'You are an authoritative IPL Cricket Analytics Panel judging Playing XIs built from a live auction. Score fairly, reward genuine T20 tactical balance (powerplay aggression, middle-overs spin, death bowling, finishing depth, authentic batting order), and penalize missing wicketkeepers or fewer than 5 credible bowling options.',
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,

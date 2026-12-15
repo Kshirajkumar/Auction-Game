@@ -81,6 +81,7 @@ export function PlayingXIBuilder({
   );
 
   const isMovies = room.mode === 'movies';
+  const isMotors = room.mode === 'motors';
   const tacticalTags = getTacticalTagsForMode(room.mode);
 
   const playerMap = useMemo(() => new Map(players.map((p) => [p.playerKey, p])), [players]);
@@ -328,17 +329,29 @@ export function PlayingXIBuilder({
         <div>
           <div className="flex items-center gap-2 text-xs text-[#F5B82E] font-semibold">
             <Shield className="w-4 h-4 shrink-0" />
-            <span>{isMovies ? 'Best 11 Movie Lineup Phase' : 'Playing XI Selection Phase'}</span>
+            <span>
+              {isMovies
+                ? 'Best 11 Movie Lineup Phase'
+                : isMotors
+                  ? '11-Vehicle Master Garage Showcase Phase'
+                  : 'Playing XI Selection Phase'}
+            </span>
           </div>
           <h2 className="font-display text-2xl sm:text-3xl font-bold text-white mt-1">
-            {isMovies ? 'Build Your Blockbuster 11 Slate' : 'Build Your Championship Playing XI'}
+            {isMovies
+              ? 'Build Your Blockbuster 11 Slate'
+              : isMotors
+                ? 'Curate Your 11-Vehicle Master Garage'
+                : 'Build Your Championship Playing XI'}
           </h2>
           <p className="text-xs text-[#8E9BB0] mt-1">
             {isMovies
               ? 'Select up to 11 movies, set release order, assign Headliner (HL) / Co-Feature (CF) / Critics Pick (CR) & slate tags. Max '
-              : 'Select up to 11 players, arrange batting order, assign (C) / (VC) / (WK) & tactical tags. Max '}
+              : isMotors
+                ? 'Select up to 11 vehicles, arrange showcase order, assign Crown Jewel (CJ) / Track Star (TS) & tactical garage tags. Max '
+                : 'Select up to 11 players, arrange batting order, assign (C) / (VC) / (WK) & tactical tags. Max '}
             <span className="text-white font-semibold">
-              {room.playingXiMaxOs} {isMovies ? 'Intl / Marvel' : 'Overseas'}
+              {room.playingXiMaxOs} {isMovies ? 'Intl / Marvel' : isMotors ? 'Global Exotics' : 'Overseas'}
             </span>{' '}
             allowed in 11.
           </p>
@@ -349,7 +362,7 @@ export function PlayingXIBuilder({
             <>
               <div className="rounded-xl bg-[#0C1019] border border-white/10 px-3 py-2 flex flex-wrap items-center justify-between sm:justify-start gap-2">
                 <span className="text-[11px] text-[#8E9BB0] whitespace-nowrap">
-                  {isMovies ? 'Max Intl in 11:' : 'Max OS in XI:'}
+                  {isMovies ? 'Max Intl in 11:' : isMotors ? 'Max Exotics in 11:' : 'Max OS in XI:'}
                 </span>
                 <div className="flex items-center gap-1">
                   {[1, 2, 3, 4, 5, 6, 7, 8].map((cap) => (
@@ -474,10 +487,10 @@ export function PlayingXIBuilder({
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-semibold text-white">
-                    {isMovies ? `Your Bought Movies (${myPlayers.length})` : `Your Bought Squad (${myPlayers.length})`}
+                    {isMovies ? `Your Bought Movies (${myPlayers.length})` : isMotors ? `Your Acquired Garage (${myPlayers.length})` : `Your Bought Squad (${myPlayers.length})`}
                   </h3>
                   <p className="text-[11px] text-[#8E9BB0]">
-                    {isMovies ? 'Tap titles to add/remove from Best 11' : 'Tap players to add/remove from Playing XI'}
+                    {isMovies ? 'Tap titles to add/remove from Best 11' : isMotors ? 'Tap vehicles to add/remove from 11-Vehicle Fleet' : 'Tap players to add/remove from Playing XI'}
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
@@ -595,7 +608,7 @@ export function PlayingXIBuilder({
                 <FranchiseBadge teamCode={myParticipant.teamCode} mode={room.mode} size="sm" />
                 <div className="min-w-0">
                   <h3 className="text-sm font-semibold text-white truncate">
-                    {getSeatInfo(myParticipant.teamCode, room.mode).label} — {isMovies ? 'Best 11 Lineup' : 'Playing XI'}
+                    {getSeatInfo(myParticipant.teamCode, room.mode).label} — {isMovies ? 'Best 11 Lineup' : isMotors ? '11-Vehicle Master Fleet' : 'Playing XI'}
                   </h3>
                   <div className="text-[11px] text-[#8E9BB0] flex items-center gap-2 font-mono-tabular">
                     <span className={xiEntries.length === targetXiCount ? 'text-emerald-400' : 'text-amber-400'}>
@@ -603,7 +616,7 @@ export function PlayingXIBuilder({
                     </span>
                     <span>·</span>
                     <span className={selectedOsCount > room.playingXiMaxOs ? 'text-red-400' : 'text-sky-400'}>
-                      {isMovies ? 'Intl / Marvel' : 'Overseas'}: {selectedOsCount}/{room.playingXiMaxOs}
+                      {isMovies ? 'Intl / Marvel' : isMotors ? 'Global Exotics' : 'Overseas'}: {selectedOsCount}/{room.playingXiMaxOs}
                     </span>
                   </div>
                 </div>
@@ -622,7 +635,7 @@ export function PlayingXIBuilder({
                     className="h-9 px-3 rounded-xl bg-[#181F30] border border-white/10 text-xs font-medium text-white hover:border-[#F5B82E]/40 flex items-center gap-1.5 disabled:opacity-50"
                   >
                     <Edit3 className="w-3.5 h-3.5" />
-                    <span>{unlocking ? 'Unlocking...' : isMovies ? 'Edit Lineup' : 'Edit XI'}</span>
+                    <span>{unlocking ? 'Unlocking...' : isMovies ? 'Edit Lineup' : isMotors ? 'Edit Fleet' : 'Edit XI'}</span>
                   </button>
                 </div>
               ) : (
@@ -637,7 +650,9 @@ export function PlayingXIBuilder({
                     ? 'Confirming...'
                     : isMovies
                       ? 'Confirm Best 11 Lineup'
-                      : 'Confirm Playing XI'}
+                      : isMotors
+                        ? 'Confirm 11-Vehicle Fleet'
+                        : 'Confirm Playing XI'}
                 </button>
               )}
             </div>

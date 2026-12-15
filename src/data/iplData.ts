@@ -1,5 +1,6 @@
 import { FranchiseInfo, PlayerRole, PlayerStats, RoomMode, SeedPlayerInput, TacticalTag, TeamCode } from '../types/auction';
 import { buildMoviesSeed } from './moviesData';
+import { buildMotorsSeed } from './motorsData';
 
 export const FRANCHISES: FranchiseInfo[] = [
   {
@@ -132,6 +133,18 @@ export const MOVIE_TACTICAL_TAGS: TacticalTag[] = [
   'Cult Classic',
 ];
 
+export const MOTOR_TACTICAL_TAGS: TacticalTag[] = [
+  'Garage Crown Jewel',
+  'Track Day Weapon',
+  'Top Speed Monster',
+  'Daily Cruiser',
+  'Off-Road King',
+  'Weekend Superbike',
+  'Vintage Collector',
+  'Street Sleeper',
+  'Drift Legend',
+];
+
 export const ROLE_LABELS: Record<PlayerRole, string> = {
   WK: 'Wicket-Keeper',
   BAT: 'Batsman',
@@ -153,16 +166,36 @@ export const MOVIE_ROLE_SHORT_LABELS: Record<PlayerRole, string> = {
   BOWL: 'DRM',
 };
 
+export const MOTOR_ROLE_LABELS: Record<PlayerRole, string> = {
+  WK: 'Hypercar / Exotic',
+  BAT: 'Sports & Muscle',
+  AR: 'SUV & Off-Road',
+  BOWL: 'Superbike & Moto',
+};
+
+export const MOTOR_ROLE_SHORT_LABELS: Record<PlayerRole, string> = {
+  WK: 'HYPER',
+  BAT: 'SPORT',
+  AR: 'SUV',
+  BOWL: 'MOTO',
+};
+
 export function getRoleLabel(mode: RoomMode | undefined, role: PlayerRole): string {
-  return mode === 'movies' ? MOVIE_ROLE_LABELS[role] : ROLE_LABELS[role];
+  if (mode === 'movies') return MOVIE_ROLE_LABELS[role];
+  if (mode === 'motors') return MOTOR_ROLE_LABELS[role];
+  return ROLE_LABELS[role];
 }
 
 export function getRoleShortLabel(mode: RoomMode | undefined, role: PlayerRole): string {
-  return mode === 'movies' ? MOVIE_ROLE_SHORT_LABELS[role] : role;
+  if (mode === 'movies') return MOVIE_ROLE_SHORT_LABELS[role];
+  if (mode === 'motors') return MOTOR_ROLE_SHORT_LABELS[role];
+  return role;
 }
 
 export function getTacticalTagsForMode(mode: RoomMode | undefined): TacticalTag[] {
-  return mode === 'movies' ? MOVIE_TACTICAL_TAGS : TACTICAL_TAGS;
+  if (mode === 'movies') return MOVIE_TACTICAL_TAGS;
+  if (mode === 'motors') return MOTOR_TACTICAL_TAGS;
+  return TACTICAL_TAGS;
 }
 
 export interface SeatDisplayInfo {
@@ -187,6 +220,19 @@ const STUDIO_NAMES: Record<TeamCode, { shortBadge: string; label: string; subLab
   LSG: { shortBadge: 'S10', label: 'Emerald Cut', subLabel: 'Studio 10' },
 };
 
+const GARAGE_NAMES: Record<TeamCode, { shortBadge: string; label: string; subLabel: string }> = {
+  MI: { shortBadge: 'G1', label: 'Apex Performance', subLabel: 'Garage 01' },
+  CSK: { shortBadge: 'G2', label: 'Velocity Works', subLabel: 'Garage 02' },
+  RCB: { shortBadge: 'G3', label: 'Redline Speedshop', subLabel: 'Garage 03' },
+  KKR: { shortBadge: 'G4', label: 'Turbo Dynamics', subLabel: 'Garage 04' },
+  DC: { shortBadge: 'G5', label: 'Octane Garage', subLabel: 'Garage 05' },
+  PBKS: { shortBadge: 'G6', label: 'Nitro Motosport', subLabel: 'Garage 06' },
+  RR: { shortBadge: 'G7', label: 'Monaco Classics', subLabel: 'Garage 07' },
+  SRH: { shortBadge: 'G8', label: 'Torque Customs', subLabel: 'Garage 08' },
+  GT: { shortBadge: 'G9', label: 'Titan Supercars', subLabel: 'Garage 09' },
+  LSG: { shortBadge: 'G10', label: 'Overdrive Hub', subLabel: 'Garage 10' },
+};
+
 export function getSeatInfo(teamCode: TeamCode, mode: RoomMode | undefined): SeatDisplayInfo {
   const f = FRANCHISE_MAP[teamCode];
   if (mode === 'movies') {
@@ -196,6 +242,17 @@ export function getSeatInfo(teamCode: TeamCode, mode: RoomMode | undefined): Sea
       shortBadge: s.shortBadge,
       label: s.label,
       subLabel: s.subLabel,
+      primaryColor: f.primaryColor,
+      badgeBg: f.badgeBg,
+    };
+  }
+  if (mode === 'motors') {
+    const g = GARAGE_NAMES[teamCode];
+    return {
+      code: teamCode,
+      shortBadge: g.shortBadge,
+      label: g.label,
+      subLabel: g.subLabel,
       primaryColor: f.primaryColor,
       badgeBg: f.badgeBg,
     };
@@ -211,6 +268,7 @@ export function getSeatInfo(teamCode: TeamCode, mode: RoomMode | undefined): Sea
 }
 
 export function getModeLabel(mode: RoomMode | undefined): string {
+  if (mode === 'motors') return 'Cars & Bikes (260+ Motors)';
   if (mode === 'movies') return 'Movies Auction (345+ Films)';
   if (mode === 'mini') return 'Mini Auction 2027';
   return 'Mega Auction';
@@ -442,6 +500,9 @@ const RAW_PLAYER_CATALOG: RawPlayerDef[] = [
 export function buildRoomPlayerSeed(mode: RoomMode): SeedPlayerInput[] {
   if (mode === 'movies') {
     return buildMoviesSeed();
+  }
+  if (mode === 'motors') {
+    return buildMotorsSeed();
   }
   let sortIdx = 1;
 

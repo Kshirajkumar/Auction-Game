@@ -4,7 +4,7 @@ export type TeamCode = 'MI' | 'CSK' | 'RCB' | 'KKR' | 'DC' | 'PBKS' | 'RR' | 'SR
 
 export type PlayerRole = 'WK' | 'BAT' | 'AR' | 'BOWL';
 
-export type RoomMode = 'mega' | 'mini' | 'movies';
+export type RoomMode = 'mega' | 'mini' | 'movies' | 'motors';
 export type RoomVisibility = 'public' | 'private';
 export type RoomStatus = 'waiting' | 'live' | 'paused' | 'xi_selection' | 'evaluating' | 'completed';
 
@@ -66,7 +66,16 @@ export type TacticalTag =
   | 'Festival Headliner'
   | 'Climax Thriller'
   | 'Musical Phenomenon'
-  | 'Cult Classic';
+  | 'Cult Classic'
+  | 'Garage Crown Jewel'
+  | 'Track Day Weapon'
+  | 'Top Speed Monster'
+  | 'Daily Cruiser'
+  | 'Off-Road King'
+  | 'Weekend Superbike'
+  | 'Vintage Collector'
+  | 'Street Sleeper'
+  | 'Drift Legend';
 
 export interface PlayingXIEntry {
   playerId: string;

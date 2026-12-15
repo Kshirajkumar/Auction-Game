@@ -5,6 +5,7 @@ import {
   Activity,
   Bot,
   Briefcase,
+  Car,
   Check,
   ChevronDown,
   ChevronUp,
@@ -16,6 +17,7 @@ import {
   Home,
   ListFilter,
   ListStart,
+  LogOut,
   Pause,
   Play,
   RotateCcw,
@@ -39,6 +41,7 @@ import {
   getSavedDisplayName,
   getSavedRoomForCode,
   joinAuctionRoom,
+  leaveAuctionRoom,
   placeAuctionBid,
   resetAuctionRoom,
   resolveCurrentLot,
@@ -511,9 +514,27 @@ export function AuctionRoomView({
     }
   };
 
+  const [leavingRoom, setLeavingRoom] = useState(false);
+
+  const handleExitRoom = async () => {
+    if (!room) {
+      onLeaveRoom();
+      return;
+    }
+    setLeavingRoom(true);
+    try {
+      await leaveAuctionRoom(room, participants, playerUid);
+    } catch (err) {
+      console.error('Failed to leave room:', err);
+    } finally {
+      setLeavingRoom(false);
+      onLeaveRoom();
+    }
+  };
+
   const handleCopyInvite = async () => {
     if (!room) return;
-    const url = `${window.location.origin}/?room=${room.code}`;
+    const url = `${window.location.origin}/?room=${room.code}&mode=${room.mode}`;
     try {
       await navigator.clipboard.writeText(url);
       setCopiedLink(true);
@@ -523,10 +544,20 @@ export function AuctionRoomView({
     }
   };
 
+  const getShareMessage = () => {
+    if (!room) return '';
+    const url = `${window.location.origin}/?room=${room.code}&mode=${room.mode}`;
+    if (room.mode === 'movies') {
+      return `Join my Movie Auction Arena room (${room.code})! Build your dream 11 film slate & bid on 349+ blockbusters: ${url}`;
+    }
+    if (room.mode === 'motors') {
+      return `Join my Garage Motors Auction room (${room.code})! Bid on 260+ iconic supercars, superbikes & Indian beasts: ${url}`;
+    }
+    return `Join my IPL Auction Arena room (${room.code})! Pick your franchise & bid live: ${url}`;
+  };
+
   const whatsappShareUrl = room
-    ? `https://wa.me/?text=${encodeURIComponent(
-        `Join my ${room.mode === 'movies' ? 'Movies' : 'IPL'} Auction Arena room (${room.code})! Bid live: ${window.location.origin}/?room=${room.code}`
-      )}`
+    ? `https://wa.me/?text=${encodeURIComponent(getShareMessage())}`
     : '#';
 
   const handleDownloadSquad = (team: RoomParticipant) => {
@@ -535,13 +566,15 @@ export function AuctionRoomView({
     const owned = players.filter(
       (p) => p.soldToTeam === team.teamCode && (p.status === 'sold' || p.status === 'retained')
     );
+    const rosterType = room.mode === 'movies' ? 'Slate' : room.mode === 'motors' ? 'Garage' : 'Squad';
+    const quotaType = room.mode === 'movies' ? 'Intl' : room.mode === 'motors' ? 'Exotic' : 'Overseas';
     const lines = [
       `${seat.label} (${team.displayName})`,
-      `Purse Left: ₹${formatLakhs(team.purseRemainingLakhs)} | ${room.mode === 'movies' ? 'Slate' : 'Squad'}: ${team.squadCount} | ${room.mode === 'movies' ? 'Intl' : 'Overseas'}: ${team.overseasCount}/8`,
+      `Purse Left: ₹${formatLakhs(team.purseRemainingLakhs)} | ${rosterType}: ${team.squadCount} | ${quotaType}: ${team.overseasCount}/8`,
       '--------------------------------------------------',
       ...owned.map(
         (p) =>
-          `${p.role.padEnd(4)} | ${p.name}${p.isOverseas ? (room.mode === 'movies' ? ' (Intl)' : ' (OS)') : ''} — ₹${formatLakhs(p.soldPriceLakhs ?? p.basePriceLakhs)}`
+          `${p.role.padEnd(4)} | ${p.name}${p.isOverseas ? ` (${quotaType})` : ''} — ₹${formatLakhs(p.soldPriceLakhs ?? p.basePriceLakhs)}`
       ),
     ];
     const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' });
@@ -592,6 +625,7 @@ export function AuctionRoomView({
   }
 
   const isMovies = room.mode === 'movies';
+  const isMotors = room.mode === 'motors';
   const isRandomMode = room.randomOrder !== false;
   const hasBidder = Boolean(room.currentBidderTeam);
   const nextBidLakhs = currentLot
@@ -605,9 +639,14 @@ export function AuctionRoomView({
   if (!myParticipant) bidDisabledReason = 'Join Seat Above to Bid';
   else if (room.status !== 'live' || !currentLot) bidDisabledReason = 'Bidding Paused';
   else if (room.currentBidderTeam === myParticipant.teamCode) bidDisabledReason = 'Highest Bid Held';
-  else if (myParticipant.squadCount >= 25) bidDisabledReason = isMovies ? 'Slate Full (25/25)' : 'Squad Full (25/25)';
+  else if (myParticipant.squadCount >= 25)
+    bidDisabledReason = isMovies ? 'Slate Full (25/25)' : isMotors ? 'Garage Full (25/25)' : 'Squad Full (25/25)';
   else if (currentLot.isOverseas && myParticipant.overseasCount >= 8)
-    bidDisabledReason = isMovies ? 'Max 8 Intl/Marvel Reached' : 'Max 8 Overseas Reached';
+    bidDisabledReason = isMovies
+      ? 'Max 8 Intl/Marvel Reached'
+      : isMotors
+        ? 'Max 8 Global Exotics Reached'
+        : 'Max 8 Overseas Reached';
   else if (myParticipant.purseRemainingLakhs < nextBidLakhs) bidDisabledReason = 'Insufficient Purse';
 
   const timerPct =
@@ -636,7 +675,7 @@ export function AuctionRoomView({
             </span>
             <span className="text-[#8E9BB0]/40">|</span>
             <span className="text-[11px] font-semibold text-white whitespace-nowrap hidden sm:inline">
-              {isMovies ? 'MOVIES' : room.mode === 'mini' ? 'IPL MINI' : 'IPL MEGA'}
+              {isMovies ? 'MOVIES' : isMotors ? 'MOTORS' : room.mode === 'mini' ? 'IPL MINI' : 'IPL MEGA'}
             </span>
             <span className="text-[#8E9BB0]/40 hidden sm:inline">|</span>
             <span className="font-mono-tabular text-xs text-[#9AA6BA] whitespace-nowrap">
@@ -691,10 +730,24 @@ export function AuctionRoomView({
 
             <button
               type="button"
-              onClick={onLeaveRoom}
+              disabled={leavingRoom}
+              onClick={handleExitRoom}
+              className="h-8 px-2.5 sm:px-3 rounded-lg bg-red-500/10 border border-red-500/25 text-red-300 text-xs font-semibold flex items-center gap-1.5 hover:bg-red-500/20 transition-colors whitespace-nowrap disabled:opacity-50"
+              title="Leave Room & Exit"
+              aria-label="Leave Room & Exit"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{leavingRoom ? 'Leaving...' : 'Leave Room'}</span>
+              <span className="sm:hidden">{leavingRoom ? '...' : 'Exit'}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={leavingRoom}
+              onClick={handleExitRoom}
               className="w-8 h-8 rounded-lg bg-[#181F30] border border-white/10 text-white flex items-center justify-center hover:border-white/25 transition-colors"
-              title="Back to Home"
-              aria-label="Back to Home"
+              title="Leave Room and Return to Home"
+              aria-label="Leave Room and Return to Home"
             >
               <Home className="w-4 h-4" />
             </button>
@@ -1072,7 +1125,11 @@ export function AuctionRoomView({
                             <span className="text-[#CBD5E1] inline-flex items-center gap-1 whitespace-nowrap">
                               {currentLot.isOverseas && <Globe className="w-3.5 h-3.5 text-sky-400 shrink-0" />}
                               <span>
-                                {isMovies ? currentLot.stats?.bowlingStyle || currentLot.country : currentLot.country}
+                                {isMovies
+                                  ? currentLot.stats?.bowlingStyle || currentLot.country
+                                  : isMotors
+                                    ? currentLot.stats?.bowlingStyle || (currentLot.country === 'IND' ? 'India' : 'Import')
+                                    : currentLot.country}
                               </span>
                             </span>
                             <span className="text-[#5B677D]">·</span>
@@ -1091,8 +1148,10 @@ export function AuctionRoomView({
                           <p className="text-xs sm:text-sm text-[#9AA6BA] leading-relaxed break-words">
                             {isMovies
                               ? `${currentLot.stats?.battingStyle ?? 'Studio'} · ${currentLot.stats?.specialty ?? ''}`
-                              : currentLot.stats?.specialty ||
-                                `${currentLot.stats?.battingStyle} · ${currentLot.stats?.bowlingStyle}`}
+                              : isMotors
+                                ? `${currentLot.stats?.battingStyle ?? 'Brand'} · ${currentLot.stats?.specialty ?? ''}`
+                                : currentLot.stats?.specialty ||
+                                  `${currentLot.stats?.battingStyle} · ${currentLot.stats?.bowlingStyle}`}
                           </p>
                         </div>
 
@@ -1155,36 +1214,50 @@ export function AuctionRoomView({
                             </div>
                           </div>
                           <div className="px-1">
-                            <div className="text-[10px] text-[#8E9BB0]">{isMovies ? 'Year' : 'Matches'}</div>
+                            <div className="text-[10px] text-[#8E9BB0]">
+                              {isMovies ? 'Year' : isMotors ? 'Model Year' : 'Matches'}
+                            </div>
                             <div className="font-mono-tabular text-xs sm:text-sm font-bold text-white mt-0.5">
                               {currentLot.stats?.matches ?? 0}
                             </div>
                           </div>
                           <div className="px-1">
                             <div className="text-[10px] text-[#8E9BB0]">
-                              {isMovies ? 'Box Office' : currentLot.role === 'BOWL' ? 'Wickets' : 'Runs'}
+                              {isMovies ? 'Box Office' : isMotors ? 'Horsepower' : currentLot.role === 'BOWL' ? 'Wickets' : 'Runs'}
                             </div>
                             <div className="font-mono-tabular text-xs sm:text-sm font-bold text-white mt-0.5">
                               {isMovies
                                 ? `₹${(currentLot.stats?.runs ?? 0).toLocaleString('en-IN')} Cr`
-                                : currentLot.role === 'BOWL'
-                                  ? currentLot.stats?.wickets ?? 0
-                                  : currentLot.stats?.runs ?? 0}
+                                : isMotors
+                                  ? `${currentLot.stats?.runs ?? 0} HP`
+                                  : currentLot.role === 'BOWL'
+                                    ? currentLot.stats?.wickets ?? 0
+                                    : currentLot.stats?.runs ?? 0}
                             </div>
                           </div>
                           <div className="px-1">
                             <div className="text-[10px] text-[#8E9BB0]">
-                              {isMovies ? 'IMDb' : currentLot.role === 'BOWL' ? 'Economy' : 'Strike Rate'}
+                              {isMovies ? 'IMDb' : isMotors ? 'Top Speed' : currentLot.role === 'BOWL' ? 'Economy' : 'Strike Rate'}
                             </div>
                             <div className="font-mono-tabular text-xs sm:text-sm font-bold text-white mt-0.5">
                               {isMovies
                                 ? `${currentLot.stats?.strikeRate ?? 7.5}/10`
-                                : currentLot.role === 'BOWL'
-                                  ? currentLot.stats?.economy ?? 0
-                                  : currentLot.stats?.strikeRate ?? 0}
+                                : isMotors
+                                  ? `${currentLot.stats?.batAvg ?? 0} km/h`
+                                  : currentLot.role === 'BOWL'
+                                    ? currentLot.stats?.economy ?? 0
+                                    : currentLot.stats?.strikeRate ?? 0}
                             </div>
                           </div>
                         </div>
+
+                        {isMotors && currentLot.stats && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-[#0B0F18] border border-white/6 text-[11px] text-[#8E9BB0]">
+                            <span>0–100 km/h: <strong className="text-white font-mono-tabular">{currentLot.stats.strikeRate}s</strong></span>
+                            <span>Engine: <strong className="text-white font-mono-tabular">{currentLot.stats.wickets > 0 ? `${currentLot.stats.wickets} cc` : 'EV / Hybrid'}</strong></span>
+                            <span>Torque: <strong className="text-white font-mono-tabular">{currentLot.stats.economy} Nm</strong></span>
+                          </div>
+                        )}
 
                         {/* Up Next & Random Shuffle Status Bar */}
                         <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#0B0F18] border border-white/8 text-[11px]">

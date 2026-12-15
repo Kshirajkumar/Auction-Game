@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteDoc,
   doc,
   getDocs,
   limit,
@@ -149,6 +150,13 @@ export function calcNextBidLakhs(
     if (currentBid < 80000) return currentBid + 2500;
     return currentBid + 5000;
   }
+  if (mode === 'motors') {
+    if (currentBid < 100) return currentBid + 5;
+    if (currentBid < 500) return currentBid + 25;
+    if (currentBid < 1500) return currentBid + 50;
+    if (currentBid < 5000) return currentBid + 100;
+    return currentBid + 200;
+  }
   if (currentBid < 100) return currentBid + 5;
   if (currentBid < 200) return currentBid + 10;
   if (currentBid < 500) return currentBid + 20;
@@ -167,6 +175,13 @@ export function calcBidIncrementLabel(
     if (currentBid < 50000) return '+20 Cr';
     if (currentBid < 80000) return '+25 Cr';
     return '+50 Cr';
+  }
+  if (mode === 'motors') {
+    if (currentBid < 100) return '+5L';
+    if (currentBid < 500) return '+25L';
+    if (currentBid < 1500) return '+50L';
+    if (currentBid < 5000) return '+1 Cr';
+    return '+2 Cr';
   }
   if (currentBid < 100) return '+5L';
   if (currentBid < 200) return '+10L';
@@ -202,7 +217,7 @@ export async function createAuctionRoom(params: {
 
   const code = generateRoomCode();
   const startingPurseLakhs =
-    params.mode === 'movies' ? 650000 : params.mode === 'mini' ? 13000 : 12000;
+    params.mode === 'movies' ? 650000 : params.mode === 'motors' ? 25000 : params.mode === 'mini' ? 13000 : 12000;
   const cleanName = params.hostName.trim().slice(0, 40);
   const seededPlayers = buildRoomPlayerSeed(params.mode);
 
@@ -1325,5 +1340,117 @@ export async function fetchPublicRooms(currentUid: string): Promise<Array<Auctio
     }));
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'rooms');
+  }
+}
+
+export async function leaveAuctionRoom(
+  room: AuctionRoom,
+  participants: RoomParticipant[],
+  leavingUid: string
+): Promise<{ roomDeleted: boolean; newHostName?: string }> {
+  removeRoomRef(room.code);
+
+  const humanParticipants = participants.filter((p) => !p.isBot && p.uid);
+  const remainingHumans = humanParticipants.filter((p) => p.uid !== leavingUid);
+  const currentUids = Array.isArray(room.participantUids) ? room.participantUids : [];
+  const remainingUids = currentUids.filter((u) => u !== leavingUid);
+
+  // If this was a solo room or no other humans remain, auto-delete the room immediately
+  if (remainingHumans.length === 0 || remainingUids.length === 0 || currentUids.length <= 1) {
+    try {
+      await deleteDoc(doc(db, 'rooms', room.id));
+      return { roomDeleted: true };
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `rooms/${room.id}`);
+      return { roomDeleted: true };
+    }
+  }
+
+  // Other humans exist in the room
+  const leavingParticipant = participants.find((p) => p.uid === leavingUid);
+  const isLeavingHost = room.hostUid === leavingUid;
+  const leavingName = leavingParticipant?.displayName || room.hostName || 'A participant';
+
+  try {
+    const batch = writeBatch(db);
+
+    if (isLeavingHost) {
+      // Pick a random human among the remaining players
+      const newHost = remainingHumans[Math.floor(Math.random() * remainingHumans.length)];
+      batch.update(doc(db, 'rooms', room.id), {
+        hostUid: newHost.uid,
+        hostName: newHost.displayName,
+        participantUids: remainingUids,
+        updatedAt: serverTimestamp(),
+      });
+
+      // Promote the new host participant
+      batch.update(doc(db, 'rooms', room.id, 'participants', newHost.teamCode), {
+        isHost: true,
+        updatedAt: serverTimestamp(),
+      });
+
+      // Downgrade leaving participant's seat to bot
+      if (leavingParticipant) {
+        batch.update(doc(db, 'rooms', room.id, 'participants', leavingParticipant.teamCode), {
+          isHost: false,
+          isBot: true,
+          uid: `bot_${leavingParticipant.teamCode.toLowerCase()}`,
+          displayName: `${leavingParticipant.teamCode} Bot`,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      const evId = makeEventId('host_xfer');
+      batch.set(doc(db, 'rooms', room.id, 'events', evId), {
+        roomId: room.id,
+        eventType: 'system',
+        uid: leavingUid,
+        teamCode: null,
+        actorName: leavingName,
+        playerName: null,
+        amountLakhs: null,
+        message: `${leavingName} left. Host role randomly passed to ${newHost.displayName}!`,
+        createdAt: serverTimestamp(),
+      });
+
+      await batch.commit();
+      return { roomDeleted: false, newHostName: newHost.displayName };
+    } else {
+      // Non-host is leaving
+      batch.update(doc(db, 'rooms', room.id), {
+        participantUids: remainingUids,
+        updatedAt: serverTimestamp(),
+      });
+
+      if (leavingParticipant) {
+        batch.update(doc(db, 'rooms', room.id, 'participants', leavingParticipant.teamCode), {
+          isHost: false,
+          isBot: true,
+          uid: `bot_${leavingParticipant.teamCode.toLowerCase()}`,
+          displayName: `${leavingParticipant.teamCode} Bot`,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      const evId = makeEventId('leave');
+      batch.set(doc(db, 'rooms', room.id, 'events', evId), {
+        roomId: room.id,
+        eventType: 'system',
+        uid: leavingUid,
+        teamCode: null,
+        actorName: leavingName,
+        playerName: null,
+        amountLakhs: null,
+        message: `${leavingName} left the room.`,
+        createdAt: serverTimestamp(),
+      });
+
+      await batch.commit();
+      return { roomDeleted: false };
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `rooms/${room.id}`);
+    return { roomDeleted: false };
   }
 }
