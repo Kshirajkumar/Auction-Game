@@ -1,8 +1,8 @@
-import React, { Component, ErrorInfo, ReactNode, useEffect, useState } from 'react';
+import { Component, ErrorInfo, ReactNode, useEffect, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import { AuctionRoomView } from './components/AuctionRoomView';
 import { LobbyView } from './components/LobbyView';
-import { auth, googleProvider } from './firebase';
+import { AuthErrorDetails, auth, formatFirebaseAuthError, googleProvider } from './firebase';
 import { saveDisplayName } from './lib/auctionActions';
 import { TeamCode } from './types/auction';
 
@@ -19,7 +19,7 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryS
     try {
       const parsed = JSON.parse(error.message);
       if (parsed?.error) {
-        readable = `Firestore ${parsed.operationType ?? 'operation'} failed: ${parsed.error}`;
+        readable = `Database access error (${parsed.operationType ?? 'operation'}): ${parsed.error}`;
       }
     } catch {
       // plain error message
@@ -34,7 +34,7 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryS
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen stadium-backdrop flex items-center justify-center p-6">
+        <div className="min-h-[100dvh] stadium-backdrop flex items-center justify-center p-4 sm:p-6">
           <div className="max-w-md w-full rounded-2xl bg-[#111622] border border-red-500/30 p-6 text-center space-y-4 shadow-2xl">
             <h2 className="font-display text-2xl font-bold text-white">Something Went Wrong</h2>
             <p className="text-xs text-red-200 leading-relaxed break-words">{this.state.message}</p>
@@ -56,7 +56,7 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryS
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<AuthErrorDetails | null>(null);
   const [signingIn, setSigningIn] = useState(false);
 
   const [activeRoomCode, setActiveRoomCode] = useState<string | null>(() => {
@@ -70,6 +70,9 @@ export default function App() {
     const unsub = onAuthStateChanged(auth, (fbUser) => {
       setUser(fbUser);
       setAuthReady(true);
+      if (fbUser) {
+        setAuthError(null);
+      }
       if (fbUser?.displayName) {
         saveDisplayName(fbUser.displayName);
       }
@@ -93,7 +96,7 @@ export default function App() {
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Google Sign-In was cancelled or failed.');
+      setAuthError(formatFirebaseAuthError(err));
     } finally {
       setSigningIn(false);
     }
@@ -129,7 +132,9 @@ export default function App() {
           authReady={authReady}
           signingIn={signingIn}
           authError={authError}
+          onClearAuthError={() => setAuthError(null)}
           onSignIn={handleSignIn}
+          onEnterRoom={handleEnterRoom}
           onLeaveRoom={handleLeaveRoom}
         />
       ) : (
@@ -139,6 +144,7 @@ export default function App() {
           authReady={authReady}
           signingIn={signingIn}
           authError={authError}
+          onClearAuthError={() => setAuthError(null)}
           onSignIn={handleSignIn}
           onSignOut={handleSignOut}
           onEnterRoom={handleEnterRoom}

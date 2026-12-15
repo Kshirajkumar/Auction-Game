@@ -1,7 +1,18 @@
 import { useState } from 'react';
 import { motion } from 'motion/react';
-import { Award, ChevronDown, ChevronUp, Crown, Globe, Home, Sparkles, Trophy } from 'lucide-react';
+import {
+  Award,
+  ChevronDown,
+  ChevronUp,
+  Crown,
+  Globe,
+  Home,
+  RotateCcw,
+  Sparkles,
+  Trophy,
+} from 'lucide-react';
 import { FRANCHISE_MAP } from '../data/iplData';
+import { createRematchRoom, saveRoomRef } from '../lib/auctionActions';
 import { AuctionRoom, RoomParticipant, RoomPlayer, TeamCode } from '../types/auction';
 import { FranchiseBadge } from './FranchiseBadge';
 
@@ -9,6 +20,9 @@ interface AIEvaluationBoardProps {
   room: AuctionRoom;
   participants: RoomParticipant[];
   players: RoomPlayer[];
+  myParticipant: RoomParticipant | undefined;
+  isHost: boolean;
+  onEnterRoom: (code: string, teamCode: TeamCode) => void;
   onLeaveRoom: () => void;
 }
 
@@ -16,22 +30,51 @@ export function AIEvaluationBoard({
   room,
   participants,
   players,
+  myParticipant,
+  isHost,
+  onEnterRoom,
   onLeaveRoom,
 }: AIEvaluationBoardProps) {
   const [expandedTeam, setExpandedTeam] = useState<string | null>(null);
+  const [creatingRematch, setCreatingRematch] = useState(false);
+  const [rematchError, setRematchError] = useState<string | null>(null);
+
   const playerMap = new Map(players.map((p) => [p.playerKey, p]));
   const participantByTeam = new Map(participants.map((p) => [p.teamCode, p]));
 
+  const handleHostRematch = async () => {
+    if (!isHost || creatingRematch) return;
+    setCreatingRematch(true);
+    setRematchError(null);
+    try {
+      const hostTeam = myParticipant?.teamCode ?? 'MI';
+      const hostName = myParticipant?.displayName ?? room.hostName;
+      const created = await createRematchRoom(room, hostName, hostTeam);
+      saveRoomRef({
+        code: created.code,
+        teamCode: created.teamCode,
+        mode: room.mode,
+        displayName: hostName,
+        lastVisitedAt: new Date().toISOString(),
+      });
+      onEnterRoom(created.code, created.teamCode);
+    } catch (err) {
+      setRematchError(err instanceof Error ? err.message : 'Unable to start rematch room');
+    } finally {
+      setCreatingRematch(false);
+    }
+  };
+
   if (room.status === 'evaluating') {
     return (
-      <div className="rounded-2xl bg-[#111622] border border-white/10 p-12 text-center space-y-4">
+      <div className="rounded-2xl bg-[#111622] border border-white/10 p-8 sm:p-12 text-center space-y-4">
         <div className="w-14 h-14 mx-auto rounded-2xl bg-[#F5B82E]/15 border border-[#F5B82E]/35 flex items-center justify-center text-[#F5B82E]">
           <Sparkles className="w-7 h-7 animate-pulse" />
         </div>
-        <h2 className="font-display text-3xl font-bold text-white">
+        <h2 className="font-display text-2xl sm:text-3xl font-bold text-white">
           AI Analytics Panel Judging Playing XIs...
         </h2>
-        <p className="text-sm text-[#8E9BB0] max-w-md mx-auto">
+        <p className="text-xs sm:text-sm text-[#8E9BB0] max-w-md mx-auto">
           Evaluating batting depth, powerplay &amp; death bowling, spin options, captaincy, and career stats across all franchises.
         </p>
       </div>
@@ -41,10 +84,11 @@ export function AIEvaluationBoard({
   const evalData = room.aiEvaluation;
   if (!evalData || !Array.isArray(evalData.rankings) || evalData.rankings.length === 0) {
     return (
-      <div className="rounded-2xl bg-[#111622] border border-white/10 p-10 text-center space-y-3">
+      <div className="rounded-2xl bg-[#111622] border border-white/10 p-8 sm:p-10 text-center space-y-4">
         <h2 className="font-display text-2xl font-bold text-white">Auction Completed</h2>
         <p className="text-xs text-[#8E9BB0]">Evaluation results are unavailable.</p>
         <button
+          type="button"
           onClick={onLeaveRoom}
           className="px-5 py-2.5 rounded-xl bg-[#F5B82E] text-[#080B11] font-semibold text-xs"
         >
@@ -58,52 +102,58 @@ export function AIEvaluationBoard({
   const champTeamCode = champion.teamCode as TeamCode;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 sm:space-y-6">
       <motion.div
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
-        className="rounded-2xl bg-[#111622] border border-[#F5B82E]/40 p-6 sm:p-8 shadow-2xl"
+        className="rounded-2xl bg-[#111622] border border-[#F5B82E]/40 p-4 sm:p-6 lg:p-8 shadow-2xl"
       >
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5 lg:gap-6">
           <div className="space-y-2">
             <div className="inline-flex items-center gap-2 text-xs font-bold text-[#F5B82E]">
-              <Trophy className="w-4 h-4" />
+              <Trophy className="w-4 h-4 shrink-0" />
               <span>AI Championship Verdict · Rank #1 Best Playing XI</span>
             </div>
-            <h2 className="font-display text-3xl sm:text-4xl font-extrabold text-white text-balance">
+            <h2 className="font-display text-2xl sm:text-3xl lg:text-4xl font-extrabold text-white text-balance">
               {evalData.tournamentHeadline}
             </h2>
-            <p className="text-sm text-[#9AA6BA] max-w-2xl leading-relaxed">
+            <p className="text-xs sm:text-sm text-[#9AA6BA] max-w-2xl leading-relaxed">
               {evalData.overallAnalysis}
             </p>
           </div>
 
-          <div className="rounded-2xl bg-[#181F30] border border-[#F5B82E]/35 p-5 min-w-[260px] shrink-0">
+          <div className="rounded-2xl bg-[#181F30] border border-[#F5B82E]/35 p-4 sm:p-5 w-full lg:w-auto lg:min-w-[270px] shrink-0">
             <div className="flex items-center gap-3">
               {FRANCHISE_MAP[champTeamCode] && <FranchiseBadge teamCode={champTeamCode} size="lg" />}
-              <div>
+              <div className="min-w-0">
                 <div className="text-xs font-semibold text-[#F5B82E]">#1 Champion</div>
-                <div className="font-display text-2xl font-bold text-white">
+                <div className="font-display text-xl sm:text-2xl font-bold text-white truncate">
                   {FRANCHISE_MAP[champTeamCode]?.name ?? champion.teamCode}
                 </div>
-                <div className="text-xs text-[#8E9BB0]">Owner: {champion.ownerName}</div>
+                <div className="text-xs text-[#8E9BB0] truncate">Owner: {champion.ownerName}</div>
               </div>
             </div>
-            <div className="mt-4 pt-3 border-t border-white/8 flex items-center justify-between">
+            <div className="mt-4 pt-3 border-t border-white/8 flex items-center justify-between gap-3">
               <div>
                 <div className="text-[11px] text-[#8E9BB0]">Overall AI Score</div>
                 <div className="font-mono-tabular text-2xl font-bold text-emerald-400">
                   {champion.overallScore}/100
                 </div>
               </div>
-              <div className="text-right">
+              <div className="text-right min-w-0">
                 <div className="text-[11px] text-[#8E9BB0]">MVP Pick</div>
-                <div className="text-xs font-semibold text-white">{champion.mvpPlayer}</div>
+                <div className="text-xs font-semibold text-white truncate">{champion.mvpPlayer}</div>
               </div>
             </div>
           </div>
         </div>
       </motion.div>
+
+      {rematchError && (
+        <div className="rounded-xl bg-red-500/10 border border-red-500/30 px-4 py-3 text-xs text-red-200">
+          {rematchError}
+        </div>
+      )}
 
       <div className="space-y-3">
         {evalData.rankings.map((entry) => {
@@ -121,11 +171,11 @@ export function AIEvaluationBoard({
                 entry.rank === 1 ? 'border-[#F5B82E]/40' : 'border-white/8'
               }`}
             >
-              <div className="p-5 space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div className="flex items-center gap-4">
+              <div className="p-4 sm:p-5 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+                  <div className="flex items-center gap-3 sm:gap-4 min-w-0">
                     <div
-                      className={`w-10 h-10 rounded-xl font-mono-tabular text-lg font-extrabold flex items-center justify-center shrink-0 ${
+                      className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl font-mono-tabular text-base sm:text-lg font-extrabold flex items-center justify-center shrink-0 ${
                         entry.rank === 1
                           ? 'bg-[#F5B82E] text-[#080B11]'
                           : entry.rank === 2
@@ -140,14 +190,14 @@ export function AIEvaluationBoard({
 
                     {FRANCHISE_MAP[tCode] && <FranchiseBadge teamCode={tCode} size="md" />}
 
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <h3 className="text-base font-bold text-white">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <h3 className="text-sm sm:text-base font-bold text-white truncate">
                           {FRANCHISE_MAP[tCode]?.name ?? entry.teamCode}
                         </h3>
                         <span className="text-xs text-[#F5B82E] font-medium">{entry.verdictTitle}</span>
                       </div>
-                      <div className="text-xs text-[#8E9BB0] flex items-center gap-2">
+                      <div className="text-xs text-[#8E9BB0] flex flex-wrap items-center gap-1.5">
                         <span>{entry.ownerName}</span>
                         <span>·</span>
                         <span>MVP: {entry.mvpPlayer}</span>
@@ -155,9 +205,9 @@ export function AIEvaluationBoard({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-4">
-                    <div className="text-right">
-                      <div className="font-mono-tabular text-2xl font-bold text-emerald-400">
+                  <div className="flex items-center justify-between sm:justify-end gap-4 pt-1 sm:pt-0">
+                    <div className="text-left sm:text-right">
+                      <div className="font-mono-tabular text-xl sm:text-2xl font-bold text-emerald-400">
                         {entry.overallScore}
                         <span className="text-xs text-[#8E9BB0] font-normal">/100</span>
                       </div>
@@ -176,14 +226,14 @@ export function AIEvaluationBoard({
 
                 <p className="text-xs text-[#9AA6BA] leading-relaxed">{entry.verdictSummary}</p>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3 pt-1">
                   {[
                     { label: 'Batting', val: entry.battingScore },
                     { label: 'Bowling', val: entry.bowlingScore },
                     { label: 'Balance', val: entry.balanceScore },
                     { label: 'Leadership', val: entry.leadershipScore },
                   ].map((metric) => (
-                    <div key={metric.label} className="rounded-xl bg-[#0C1019] border border-white/6 p-3">
+                    <div key={metric.label} className="rounded-xl bg-[#0C1019] border border-white/6 p-2.5 sm:p-3">
                       <div className="flex items-center justify-between text-[11px] mb-1.5">
                         <span className="text-[#8E9BB0]">{metric.label}</span>
                         <span className="font-mono-tabular font-bold text-white">{metric.val}</span>
@@ -198,7 +248,7 @@ export function AIEvaluationBoard({
                   ))}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3 text-xs">
                   <div className="rounded-xl bg-emerald-500/5 border border-emerald-500/20 p-3">
                     <div className="font-semibold text-emerald-400 mb-1 flex items-center gap-1.5">
                       <Award className="w-3.5 h-3.5" />
@@ -255,13 +305,26 @@ export function AIEvaluationBoard({
         })}
       </div>
 
-      <div className="flex justify-center pt-4">
+      <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2 safe-bottom-pad">
+        {isHost && (
+          <button
+            type="button"
+            disabled={creatingRematch}
+            onClick={handleHostRematch}
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-emerald-500 text-[#080B11] font-bold text-sm hover:bg-emerald-400 disabled:opacity-50"
+          >
+            <RotateCcw className="w-4 h-4" />
+            {creatingRematch ? 'Creating Rematch Room...' : 'Start Fresh Rematch Room'}
+          </button>
+        )}
+
         <button
+          type="button"
           onClick={onLeaveRoom}
-          className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#F5B82E] text-[#080B11] font-semibold text-sm hover:bg-[#f7c54f]"
+          className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-[#F5B82E] text-[#080B11] font-semibold text-sm hover:bg-[#f7c54f]"
         >
           <Home className="w-4 h-4" />
-          Return to Lobby &amp; Start New Auction
+          Return to Lobby
         </button>
       </div>
     </div>

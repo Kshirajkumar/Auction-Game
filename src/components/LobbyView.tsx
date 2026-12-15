@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { FRANCHISES, FRANCHISE_MAP } from '../data/iplData';
+import { AuthErrorDetails } from '../firebase';
 import {
   createAuctionRoom,
   fetchPublicRooms,
@@ -31,6 +32,7 @@ import {
   saveRoomRef,
 } from '../lib/auctionActions';
 import { AuctionRoom, RoomMode, RoomVisibility, SavedRoomRef, TeamCode } from '../types/auction';
+import { AuthErrorCard } from './AuthErrorCard';
 import { FranchiseBadge } from './FranchiseBadge';
 
 interface LobbyViewProps {
@@ -38,13 +40,14 @@ interface LobbyViewProps {
   user: User | null;
   authReady: boolean;
   signingIn: boolean;
-  authError: string | null;
+  authError: AuthErrorDetails | null;
+  onClearAuthError: () => void;
   onSignIn: () => Promise<void>;
   onSignOut: () => Promise<void>;
   onEnterRoom: (roomCode: string, teamCode: TeamCode) => void;
 }
 
-type PublicRoomSummary = AuctionRoom & { humanCount: number };
+type PublicRoomSummary = AuctionRoom & { humanCount: number; isMember: boolean };
 
 export function LobbyView({
   initialRoomCode,
@@ -52,6 +55,7 @@ export function LobbyView({
   authReady,
   signingIn,
   authError,
+  onClearAuthError,
   onSignIn,
   onSignOut,
   onEnterRoom,
@@ -74,6 +78,7 @@ export function LobbyView({
   const [liveRooms, setLiveRooms] = useState<PublicRoomSummary[]>([]);
   const [showLiveModal, setShowLiveModal] = useState(false);
   const [loadingRooms, setLoadingRooms] = useState(false);
+  const [liveRoomsError, setLiveRoomsError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -86,11 +91,12 @@ export function LobbyView({
   const loadPublicRooms = async () => {
     if (!user) return;
     setLoadingRooms(true);
+    setLiveRoomsError(null);
     try {
       const rooms = await fetchPublicRooms(user.uid);
       setLiveRooms(rooms);
-    } catch {
-      // ignore if user hasn't finished auth or offline
+    } catch (err) {
+      setLiveRoomsError(err instanceof Error ? err.message : 'Could not fetch live public rooms.');
     } finally {
       setLoadingRooms(false);
     }
@@ -189,7 +195,7 @@ export function LobbyView({
             onEnterRoom(joined.code, joined.teamCode);
             return;
           } catch {
-            // If selected franchise is taken in that room, fall through and host a fresh room
+            // If selected team is taken in that room, fall through and host a fresh room
           }
         }
       }
@@ -223,13 +229,13 @@ export function LobbyView({
   const selectedFranchise = FRANCHISE_MAP[selectedTeam];
 
   return (
-    <div className="min-h-screen stadium-backdrop flex flex-col">
-      {/* 3-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-30 border-b border-white/8 bg-[#080B11]/85 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-6">
+    <div className="min-h-[100dvh] stadium-backdrop flex flex-col">
+      {/* 3-Zone Top Bar Contract — Mobile & Laptop Adapted */}
+      <header className="sticky top-0 z-30 border-b border-white/8 bg-[#080B11]/90 backdrop-blur-md">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-3 sm:gap-6">
           <a
             href="/"
-            className="font-display text-2xl font-extrabold tracking-tight text-white whitespace-nowrap shrink-0"
+            className="font-display text-xl sm:text-2xl font-extrabold tracking-tight text-white whitespace-nowrap shrink-0"
           >
             IPL AUCTION <span className="text-[#F5B82E]">ARENA</span>
           </a>
@@ -253,7 +259,18 @@ export function LobbyView({
             </button>
           </nav>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                if (user) loadPublicRooms();
+                setShowLiveModal(true);
+              }}
+              className="md:hidden px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-[#181F30] border border-white/10 text-[#9AA6BA] hover:text-white whitespace-nowrap"
+            >
+              Rooms
+            </button>
+
             {user ? (
               <div className="flex items-center gap-2">
                 <span className="hidden sm:inline text-xs text-[#9AA6BA] max-w-[140px] truncate">
@@ -262,7 +279,7 @@ export function LobbyView({
                 <button
                   type="button"
                   onClick={onSignOut}
-                  className="px-3 py-2 rounded-lg text-xs font-medium bg-[#181F30] border border-white/10 text-[#9AA6BA] hover:text-white transition-colors flex items-center gap-1.5 whitespace-nowrap"
+                  className="px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-lg text-[11px] sm:text-xs font-medium bg-[#181F30] border border-white/10 text-[#9AA6BA] hover:text-white transition-colors flex items-center gap-1.5 whitespace-nowrap"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">Sign Out</span>
@@ -273,10 +290,11 @@ export function LobbyView({
                 type="button"
                 disabled={!authReady || signingIn}
                 onClick={onSignIn}
-                className="px-4 py-2 rounded-lg text-xs font-semibold bg-[#F5B82E] text-[#080B11] hover:bg-[#f7c54f] transition-colors flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+                className="px-3 sm:px-4 py-1.5 sm:py-2 rounded-lg text-[11px] sm:text-xs font-semibold bg-[#F5B82E] text-[#080B11] hover:bg-[#f7c54f] transition-colors flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
               >
-                <LogIn className="w-3.5 h-3.5" />
-                {signingIn ? 'Signing in...' : 'Sign In with Google'}
+                <LogIn className="w-3.5 h-3.5 shrink-0" />
+                <span className="sm:hidden">{signingIn ? 'Signing in...' : 'Sign In'}</span>
+                <span className="hidden sm:inline">{signingIn ? 'Signing in...' : 'Sign In with Google'}</span>
               </button>
             )}
           </div>
@@ -284,11 +302,11 @@ export function LobbyView({
       </header>
 
       {/* Main Split Hero + Interactive Wizard */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-8 lg:py-12">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-5 sm:py-8 lg:py-12">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 lg:gap-12 items-start">
           {/* Left Hero Column */}
-          <div className="lg:col-span-6 space-y-6 lg:pt-4">
-            <div className="flex items-center gap-2 text-xs text-[#8E9BB0]">
+          <div className="lg:col-span-6 space-y-4 sm:space-y-6 lg:pt-4">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] sm:text-xs text-[#8E9BB0]">
               <span className="text-[#F5B82E] font-medium">2027 Broadcast Edition</span>
               <span aria-hidden="true">·</span>
               <span>Real-Time Multiplayer</span>
@@ -296,28 +314,28 @@ export function LobbyView({
               <span>AI Squad Judging</span>
             </div>
 
-            <h1 className="font-display text-4xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-white leading-[1.03] text-balance">
+            <h1 className="font-display text-3xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-white leading-[1.03] text-balance">
               Command the IPL Auction Table{' '}
               <span className="text-[#F5B82E]">With Friends</span>
             </h1>
 
-            <p className="text-base text-[#9AA6BA] leading-relaxed max-w-xl">
+            <p className="text-sm sm:text-base text-[#9AA6BA] leading-relaxed max-w-xl">
               Outbid rival franchise owners in real time, manage your ₹120 Cr purse under strict 8-overseas squad caps, draft your best Playing XI, and let AI rank the championship contenders.
             </p>
 
             {/* Clean Typographic Metric Strip */}
-            <div className="grid grid-cols-3 gap-4 pt-2 border-t border-white/8">
+            <div className="grid grid-cols-3 gap-3 sm:gap-4 pt-2 border-t border-white/8">
               <div>
-                <div className="font-mono-tabular text-2xl font-bold text-white">10</div>
-                <div className="text-xs text-[#8E9BB0]">IPL Franchises</div>
+                <div className="font-mono-tabular text-xl sm:text-2xl font-bold text-white">10</div>
+                <div className="text-[11px] sm:text-xs text-[#8E9BB0]">IPL Franchises</div>
               </div>
               <div>
-                <div className="font-mono-tabular text-2xl font-bold text-[#F5B82E]">130+</div>
-                <div className="text-xs text-[#8E9BB0]">Rated Stars &amp; Stats</div>
+                <div className="font-mono-tabular text-xl sm:text-2xl font-bold text-[#F5B82E]">130+</div>
+                <div className="text-[11px] sm:text-xs text-[#8E9BB0]">Rated Stars &amp; Stats</div>
               </div>
               <div>
-                <div className="font-mono-tabular text-2xl font-bold text-emerald-400">8 Max</div>
-                <div className="text-xs text-[#8E9BB0]">Overseas Buy Cap</div>
+                <div className="font-mono-tabular text-xl sm:text-2xl font-bold text-emerald-400">8 Max</div>
+                <div className="text-[11px] sm:text-xs text-[#8E9BB0]">Overseas Buy Cap</div>
               </div>
             </div>
 
@@ -340,7 +358,6 @@ export function LobbyView({
           {/* Right Interactive Room Wizard */}
           <div id="setup-card" className="lg:col-span-6">
             <div className="rounded-2xl bg-[#111622] border border-white/10 shadow-2xl overflow-hidden">
-              {/* Top Tabs: New Game / My Rooms */}
               <div className="grid grid-cols-2 border-b border-white/8 bg-[#0C1019]">
                 <button
                   type="button"
@@ -348,7 +365,7 @@ export function LobbyView({
                     setActiveTab('new');
                     setErrorMsg(null);
                   }}
-                  className={`py-3.5 text-sm font-semibold transition-colors border-b-2 ${
+                  className={`py-3 sm:py-3.5 text-xs sm:text-sm font-semibold transition-colors border-b-2 ${
                     activeTab === 'new'
                       ? 'text-[#F5B82E] border-[#F5B82E] bg-[#111622]'
                       : 'text-[#8E9BB0] border-transparent hover:text-white'
@@ -363,7 +380,7 @@ export function LobbyView({
                     setMyRooms(getSavedRooms());
                     setErrorMsg(null);
                   }}
-                  className={`py-3.5 text-sm font-semibold transition-colors border-b-2 ${
+                  className={`py-3 sm:py-3.5 text-xs sm:text-sm font-semibold transition-colors border-b-2 ${
                     activeTab === 'my_rooms'
                       ? 'text-[#F5B82E] border-[#F5B82E] bg-[#111622]'
                       : 'text-[#8E9BB0] border-transparent hover:text-white'
@@ -373,11 +390,13 @@ export function LobbyView({
                 </button>
               </div>
 
-              <div className="p-5 sm:p-6">
-                {(errorMsg || authError) && (
-                  <div className="mb-4 rounded-xl bg-red-500/10 border border-red-500/30 px-4 py-3 text-xs text-red-200 flex items-start justify-between gap-3">
-                    <span>{errorMsg || authError}</span>
-                    <button onClick={() => setErrorMsg(null)} className="text-red-300 hover:text-white">
+              <div className="p-4 sm:p-6 space-y-4">
+                {authError && <AuthErrorCard error={authError} onDismiss={onClearAuthError} />}
+
+                {errorMsg && (
+                  <div className="rounded-xl bg-red-500/10 border border-red-500/30 px-3.5 py-3 text-xs text-red-200 flex items-start justify-between gap-3">
+                    <span>{errorMsg}</span>
+                    <button type="button" onClick={() => setErrorMsg(null)} className="text-red-300 hover:text-white shrink-0">
                       <X className="w-4 h-4" />
                     </button>
                   </div>
@@ -386,7 +405,7 @@ export function LobbyView({
                 {!authReady ? (
                   <div className="py-12 text-center text-xs text-[#8E9BB0]">Connecting to Auction Arena...</div>
                 ) : !user ? (
-                  <div className="py-8 text-center space-y-4">
+                  <div className="py-6 sm:py-8 text-center space-y-4">
                     <div className="w-12 h-12 mx-auto rounded-2xl bg-[#F5B82E]/15 border border-[#F5B82E]/30 flex items-center justify-center text-[#F5B82E]">
                       <ShieldCheck className="w-6 h-6" />
                     </div>
@@ -416,7 +435,7 @@ export function LobbyView({
                       myRooms.map((rm) => (
                         <div
                           key={rm.code}
-                          className="flex items-center justify-between gap-3 rounded-xl bg-[#181F30] border border-white/8 px-4 py-3"
+                          className="flex items-center justify-between gap-3 rounded-xl bg-[#181F30] border border-white/8 px-3.5 sm:px-4 py-3"
                         >
                           <div className="flex items-center gap-3 min-w-0">
                             <FranchiseBadge teamCode={rm.teamCode} size="md" />
@@ -430,11 +449,11 @@ export function LobbyView({
                               </div>
                             </div>
                           </div>
-                          <div className="flex items-center gap-2 shrink-0">
+                          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                             <button
                               type="button"
                               onClick={() => onEnterRoom(rm.code, rm.teamCode)}
-                              className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#F5B82E] text-[#080B11] hover:bg-[#f7c54f] transition-colors whitespace-nowrap"
+                              className="px-3 sm:px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#F5B82E] text-[#080B11] hover:bg-[#f7c54f] transition-colors whitespace-nowrap"
                             >
                               Rejoin
                             </button>
@@ -463,10 +482,10 @@ export function LobbyView({
                         animate={{ opacity: 1, x: 0 }}
                         exit={{ opacity: 0, x: 12 }}
                         transition={{ duration: 0.16 }}
-                        className="space-y-5"
+                        className="space-y-4 sm:space-y-5"
                       >
                         <div>
-                          <label className="block text-xs font-medium text-[#8E9BB0] mb-2">
+                          <label className="block text-xs font-medium text-[#8E9BB0] mb-1.5 sm:mb-2">
                             Your owner name
                           </label>
                           <input
@@ -475,16 +494,16 @@ export function LobbyView({
                             value={displayName}
                             onChange={(e) => setDisplayName(e.target.value)}
                             placeholder="Enter your name (e.g. Kshiraj)"
-                            className="w-full h-11 px-4 rounded-xl bg-[#080B11] border border-white/12 text-white placeholder-[#5B677D] text-sm focus:outline-none focus:border-[#F5B82E]"
+                            className="w-full h-11 px-3.5 sm:px-4 rounded-xl bg-[#080B11] border border-white/12 text-white placeholder-[#5B677D] text-sm focus:outline-none focus:border-[#F5B82E]"
                           />
                         </div>
 
                         <div>
-                          <div className="flex items-center justify-between mb-2.5">
+                          <div className="flex items-center justify-between mb-2">
                             <label className="text-xs font-medium text-[#8E9BB0]">Pick your franchise</label>
                             <span className="text-xs font-medium text-[#F5B82E]">{selectedFranchise.name}</span>
                           </div>
-                          <div className="grid grid-cols-5 gap-2.5">
+                          <div className="grid grid-cols-5 gap-1.5 sm:gap-2.5">
                             {FRANCHISES.map((team) => {
                               const active = selectedTeam === team.code;
                               return (
@@ -492,14 +511,18 @@ export function LobbyView({
                                   key={team.code}
                                   type="button"
                                   onClick={() => setSelectedTeam(team.code)}
-                                  className={`flex flex-col items-center gap-1.5 py-2.5 px-1 rounded-xl border transition-all min-h-[68px] ${
+                                  className={`flex flex-col items-center gap-1 py-2 sm:py-2.5 px-1 rounded-xl border transition-all min-h-[60px] sm:min-h-[68px] ${
                                     active
                                       ? 'bg-[#181F30] border-[#F5B82E] ring-1 ring-[#F5B82E]/50'
                                       : 'bg-[#0C1019] border-white/6 hover:border-white/20'
                                   }`}
                                 >
-                                  <FranchiseBadge teamCode={team.code} size="md" />
-                                  <span className={`text-[11px] font-medium truncate max-w-full ${active ? 'text-white' : 'text-[#8E9BB0]'}`}>
+                                  <FranchiseBadge teamCode={team.code} size="sm" />
+                                  <span
+                                    className={`text-[10px] sm:text-[11px] font-medium truncate max-w-full ${
+                                      active ? 'text-white' : 'text-[#8E9BB0]'
+                                    }`}
+                                  >
                                     {team.city}
                                   </span>
                                 </button>
@@ -509,7 +532,7 @@ export function LobbyView({
                         </div>
 
                         <div>
-                          <label className="block text-xs font-medium text-[#8E9BB0] mb-2">
+                          <label className="block text-xs font-medium text-[#8E9BB0] mb-1.5 sm:mb-2">
                             Have an invite code? (Leave blank to create or browse)
                           </label>
                           <div className="relative">
@@ -568,7 +591,7 @@ export function LobbyView({
                         animate={{ opacity: 1, x: 0 }}
                         exit={{ opacity: 0, x: -12 }}
                         transition={{ duration: 0.16 }}
-                        className="space-y-5"
+                        className="space-y-4 sm:space-y-5"
                       >
                         <div className="flex items-center justify-between">
                           <button
@@ -581,7 +604,7 @@ export function LobbyView({
                           </button>
                           <div className="flex items-center gap-2 text-xs text-[#8E9BB0]">
                             <FranchiseBadge teamCode={selectedTeam} size="xs" />
-                            <span className="text-white font-medium">{displayName}</span>
+                            <span className="text-white font-medium truncate max-w-[120px]">{displayName}</span>
                             <span aria-hidden="true">·</span>
                             <span>{selectedFranchise.city}</span>
                           </div>
@@ -593,14 +616,14 @@ export function LobbyView({
                             <button
                               type="button"
                               onClick={() => setMode('mini')}
-                              className={`w-full text-left rounded-xl p-4 border transition-all flex items-center justify-between gap-4 ${
+                              className={`w-full text-left rounded-xl p-3.5 sm:p-4 border transition-all flex items-center justify-between gap-3 ${
                                 mode === 'mini'
                                   ? 'bg-[#181F30] border-[#F5B82E] ring-1 ring-[#F5B82E]/40'
                                   : 'bg-[#0C1019] border-white/8 hover:border-white/20'
                               }`}
                             >
                               <div>
-                                <div className="flex items-center gap-2">
+                                <div className="flex flex-wrap items-center gap-2">
                                   <span className="font-semibold text-white text-sm">Mini Auction 2027</span>
                                   <span className="text-[11px] font-medium text-[#F5B82E]">Official Retentions</span>
                                 </div>
@@ -617,7 +640,7 @@ export function LobbyView({
                             <button
                               type="button"
                               onClick={() => setMode('mega')}
-                              className={`w-full text-left rounded-xl p-4 border transition-all flex items-center justify-between gap-4 ${
+                              className={`w-full text-left rounded-xl p-3.5 sm:p-4 border transition-all flex items-center justify-between gap-3 ${
                                 mode === 'mega'
                                   ? 'bg-[#181F30] border-[#F5B82E] ring-1 ring-[#F5B82E]/40'
                                   : 'bg-[#0C1019] border-white/8 hover:border-white/20'
@@ -647,8 +670,8 @@ export function LobbyView({
                           </button>
 
                           {showMoreOptions && (
-                            <div className="mt-2 rounded-xl bg-[#0C1019] border border-white/8 p-4 space-y-4">
-                              <div className="flex items-center justify-between gap-4">
+                            <div className="mt-2 rounded-xl bg-[#0C1019] border border-white/8 p-3.5 sm:p-4 space-y-4">
+                              <div className="flex flex-wrap items-center justify-between gap-3">
                                 <div>
                                   <div className="text-xs font-semibold text-white">Bid Timer</div>
                                   <div className="text-[11px] text-[#8E9BB0]">Countdown per bid</div>
@@ -671,7 +694,7 @@ export function LobbyView({
                                 </div>
                               </div>
 
-                              <div className="flex items-center justify-between gap-4">
+                              <div className="flex flex-wrap items-center justify-between gap-3">
                                 <div>
                                   <div className="text-xs font-semibold text-white">Playing XI Overseas Cap</div>
                                   <div className="text-[11px] text-[#8E9BB0]">Max OS allowed in final XI</div>
@@ -715,7 +738,7 @@ export function LobbyView({
                         animate={{ opacity: 1, x: 0 }}
                         exit={{ opacity: 0, x: -12 }}
                         transition={{ duration: 0.16 }}
-                        className="space-y-5"
+                        className="space-y-4 sm:space-y-5"
                       >
                         <div className="flex items-center justify-between">
                           <button
@@ -735,11 +758,11 @@ export function LobbyView({
 
                         <div>
                           <div className="text-xs font-medium text-[#8E9BB0] mb-2">Who can join your room?</div>
-                          <div className="grid grid-cols-2 gap-3">
+                          <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
                             <button
                               type="button"
                               onClick={() => setVisibility('public')}
-                              className={`rounded-xl p-3.5 border text-left transition-all ${
+                              className={`rounded-xl p-3 sm:p-3.5 border text-left transition-all ${
                                 visibility === 'public'
                                   ? 'bg-[#181F30] border-[#F5B82E]'
                                   : 'bg-[#0C1019] border-white/8 hover:border-white/20'
@@ -755,7 +778,7 @@ export function LobbyView({
                             <button
                               type="button"
                               onClick={() => setVisibility('private')}
-                              className={`rounded-xl p-3.5 border text-left transition-all ${
+                              className={`rounded-xl p-3 sm:p-3.5 border text-left transition-all ${
                                 visibility === 'private'
                                   ? 'bg-[#181F30] border-[#F5B82E]'
                                   : 'bg-[#0C1019] border-white/8 hover:border-white/20'
@@ -776,7 +799,7 @@ export function LobbyView({
                             <button
                               type="button"
                               onClick={() => setPlayAction('join_waiting')}
-                              className={`w-full rounded-xl p-3.5 border text-left transition-all flex items-center justify-between ${
+                              className={`w-full rounded-xl p-3.5 border text-left transition-all flex items-center justify-between gap-2 ${
                                 playAction === 'join_waiting'
                                   ? 'bg-[#181F30] border-[#F5B82E]'
                                   : 'bg-[#0C1019] border-white/8 hover:border-white/20'
@@ -788,13 +811,13 @@ export function LobbyView({
                                   Joins an open public room or starts one if none match
                                 </div>
                               </div>
-                              {playAction === 'join_waiting' && <Check className="w-4 h-4 text-[#F5B82E]" />}
+                              {playAction === 'join_waiting' && <Check className="w-4 h-4 text-[#F5B82E] shrink-0" />}
                             </button>
 
                             <button
                               type="button"
                               onClick={() => setPlayAction('host')}
-                              className={`w-full rounded-xl p-3.5 border text-left transition-all flex items-center justify-between ${
+                              className={`w-full rounded-xl p-3.5 border text-left transition-all flex items-center justify-between gap-2 ${
                                 playAction === 'host'
                                   ? 'bg-[#181F30] border-[#F5B82E]'
                                   : 'bg-[#0C1019] border-white/8 hover:border-white/20'
@@ -806,7 +829,7 @@ export function LobbyView({
                                   You are the Host · AI Strategist &amp; rules control unlocked
                                 </div>
                               </div>
-                              {playAction === 'host' && <Check className="w-4 h-4 text-[#F5B82E]" />}
+                              {playAction === 'host' && <Check className="w-4 h-4 text-[#F5B82E] shrink-0" />}
                             </button>
                           </div>
                         </div>
@@ -821,9 +844,9 @@ export function LobbyView({
                                 : 'bg-[#0C1019] border-white/8'
                             }`}
                           >
-                            <div className="flex items-center gap-3">
-                              <Bot className={`w-5 h-5 ${fillBots ? 'text-emerald-400' : 'text-[#8E9BB0]'}`} />
-                              <div>
+                            <div className="flex items-center gap-3 min-w-0">
+                              <Bot className={`w-5 h-5 shrink-0 ${fillBots ? 'text-emerald-400' : 'text-[#8E9BB0]'}`} />
+                              <div className="min-w-0">
                                 <div className="text-xs font-semibold text-white">
                                   Fill Empty Franchise Seats with Practice Bots
                                 </div>
@@ -833,7 +856,7 @@ export function LobbyView({
                               </div>
                             </div>
                             <span
-                              className={`text-xs font-semibold px-2.5 py-1 rounded-md ${
+                              className={`text-xs font-semibold px-2.5 py-1 rounded-md shrink-0 ${
                                 fillBots ? 'bg-emerald-500 text-[#080B11]' : 'bg-white/10 text-[#8E9BB0]'
                               }`}
                             >
@@ -865,10 +888,10 @@ export function LobbyView({
         </div>
 
         {/* Features Section */}
-        <section id="features" className="mt-16 pt-12 border-t border-white/8">
-          <div className="mb-8">
-            <h2 className="font-display text-3xl font-bold text-white">Built for Authentic IPL Auctions</h2>
-            <p className="text-sm text-[#8E9BB0] mt-1">
+        <section id="features" className="mt-12 sm:mt-16 pt-10 sm:pt-12 border-t border-white/8">
+          <div className="mb-6 sm:mb-8">
+            <h2 className="font-display text-2xl sm:text-3xl font-bold text-white">Built for Authentic IPL Auctions</h2>
+            <p className="text-xs sm:text-sm text-[#8E9BB0] mt-1">
               Every official rule, squad cap, and tactical phase synchronized in real time.
             </p>
           </div>
@@ -898,8 +921,8 @@ export function LobbyView({
         </section>
 
         {/* How to Play Section */}
-        <section id="how-to-play" className="mt-14 pt-12 border-t border-white/8 pb-10">
-          <h2 className="font-display text-3xl font-bold text-white mb-6">How It Works</h2>
+        <section id="how-to-play" className="mt-10 sm:mt-14 pt-10 sm:pt-12 border-t border-white/8 pb-10 safe-bottom-pad">
+          <h2 className="font-display text-2xl sm:text-3xl font-bold text-white mb-6">How It Works</h2>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             <div>
               <div className="text-xs font-mono-tabular text-[#F5B82E] mb-1">01. Create or Join</div>
@@ -928,8 +951,8 @@ export function LobbyView({
 
       {/* Live Public Rooms Modal */}
       {showLiveModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-          <div className="w-full max-w-xl rounded-2xl bg-[#111622] border border-white/10 shadow-2xl overflow-hidden">
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm sm:p-4">
+          <div className="w-full sm:max-w-xl max-h-[85dvh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-[#111622] border border-white/10 shadow-2xl overflow-hidden">
             <div className="flex items-center justify-between px-5 py-4 border-b border-white/8">
               <div>
                 <h3 className="text-base font-semibold text-white">Live Public Rooms</h3>
@@ -957,7 +980,7 @@ export function LobbyView({
               </div>
             </div>
 
-            <div className="p-5 max-h-[65vh] overflow-y-auto space-y-3">
+            <div className="p-4 sm:p-5 overflow-y-auto space-y-3">
               {!user ? (
                 <div className="text-center py-8 space-y-3">
                   <div className="text-xs text-[#8E9BB0]">Sign in with Google to browse and join live rooms.</div>
@@ -969,6 +992,10 @@ export function LobbyView({
                     Sign In with Google
                   </button>
                 </div>
+              ) : liveRoomsError ? (
+                <div className="rounded-xl bg-red-500/10 border border-red-500/30 p-3 text-xs text-red-200 text-center">
+                  {liveRoomsError}
+                </div>
               ) : liveRooms.length === 0 ? (
                 <div className="text-center py-8 text-xs text-[#8E9BB0]">
                   No public rooms are open right now. Create your own room to kick off an auction!
@@ -977,7 +1004,7 @@ export function LobbyView({
                 liveRooms.map((room) => (
                   <div
                     key={room.id}
-                    className="flex items-center justify-between gap-4 rounded-xl bg-[#181F30] border border-white/8 p-4"
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl bg-[#181F30] border border-white/8 p-4"
                   >
                     <div>
                       <div className="flex items-center gap-2">
@@ -1000,9 +1027,9 @@ export function LobbyView({
                         setShowLiveModal(false);
                         handleJoinByCode(room.code, selectedTeam);
                       }}
-                      className="px-4 py-2 rounded-lg text-xs font-semibold bg-[#F5B82E] text-[#080B11] hover:bg-[#f7c54f] disabled:opacity-40 whitespace-nowrap"
+                      className="w-full sm:w-auto px-4 py-2 rounded-lg text-xs font-semibold bg-[#F5B82E] text-[#080B11] hover:bg-[#f7c54f] disabled:opacity-40 whitespace-nowrap"
                     >
-                      Join as {selectedTeam}
+                      {room.isMember ? 'Rejoin Room' : `Join as ${selectedTeam}`}
                     </button>
                   </div>
                 ))

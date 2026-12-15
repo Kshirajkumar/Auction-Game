@@ -135,7 +135,7 @@ export function HostAiScoutPanel({
   };
 
   return (
-    <div className="flex flex-col h-[460px] bg-[#0C1019] rounded-xl border border-white/8 overflow-hidden">
+    <div className="flex flex-col h-[400px] sm:h-[460px] lg:h-[520px] bg-[#0C1019] rounded-xl border border-white/8 overflow-hidden">
       <div className="px-4 py-3 border-b border-white/8 bg-[#111622] flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
           <div className="w-8 h-8 rounded-lg bg-[#F5B82E]/15 border border-[#F5B82E]/30 flex items-center justify-center text-[#F5B82E]">

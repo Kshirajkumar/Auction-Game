@@ -931,6 +931,140 @@ export async function submitPlayingXi(
   }
 }
 
+export async function unlockPlayingXi(
+  room: AuctionRoom,
+  teamCode: TeamCode
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Sign in required');
+  if (room.status !== 'xi_selection') {
+    throw new Error('Playing XI can only be edited during the selection phase.');
+  }
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const partRef = doc(db, 'rooms', room.id, 'participants', teamCode);
+      const partSnap = await tx.get(partRef);
+      if (!partSnap.exists()) throw new Error('Franchise not found');
+      const part = partSnap.data() as RoomParticipant;
+
+      if (part.uid !== user.uid && room.hostUid !== user.uid) {
+        throw new Error('Unauthorized Playing XI edit');
+      }
+
+      tx.update(partRef, {
+        xiConfirmed: false,
+        updatedAt: serverTimestamp(),
+      });
+    });
+  } catch (err) {
+    if (err instanceof Error && !err.message.includes('Missing or insufficient permissions')) {
+      throw err;
+    }
+    handleFirestoreError(err, OperationType.UPDATE, `rooms/${room.id}/participants/${teamCode}`);
+  }
+}
+
+export async function resetAuctionRoom(
+  room: AuctionRoom,
+  participants: RoomParticipant[],
+  players: RoomPlayer[]
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || room.hostUid !== user.uid) {
+    throw new Error('Only the room host can reset the auction.');
+  }
+  if (room.status === 'completed') {
+    throw new Error('Completed tournament rooms are archived. Start a Rematch Room instead.');
+  }
+
+  const seedMap = new Map(buildRoomPlayerSeed(room.mode).map((s) => [s.playerKey, s]));
+  const batch = writeBatch(db);
+
+  for (const pl of players) {
+    const seed = seedMap.get(pl.playerKey);
+    const nextStatus = seed?.status ?? 'upcoming';
+    const nextSoldPrice = seed?.status === 'retained' ? (seed.soldPriceLakhs ?? seed.basePriceLakhs) : null;
+    const nextSoldTeam = seed?.status === 'retained' ? (seed.soldToTeam ?? null) : null;
+
+    if (
+      pl.status !== nextStatus ||
+      pl.soldPriceLakhs !== nextSoldPrice ||
+      pl.soldToTeam !== nextSoldTeam
+    ) {
+      batch.update(doc(db, 'rooms', room.id, 'players', pl.playerKey), {
+        status: nextStatus,
+        soldPriceLakhs: nextSoldPrice,
+        soldToTeam: nextSoldTeam,
+      });
+    }
+  }
+
+  const seededList = Array.from(seedMap.values());
+  for (const team of participants) {
+    const retained = seededList.filter(
+      (s) => s.status === 'retained' && s.soldToTeam === team.teamCode
+    );
+    const spent = retained.reduce((acc, s) => acc + (s.soldPriceLakhs ?? 0), 0);
+    const os = retained.filter((s) => s.isOverseas).length;
+
+    batch.update(doc(db, 'rooms', room.id, 'participants', team.teamCode), {
+      purseRemainingLakhs: Math.max(0, room.startingPurseLakhs - spent),
+      squadCount: retained.length,
+      overseasCount: os,
+      playingXi: [],
+      xiConfirmed: false,
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  batch.update(doc(db, 'rooms', room.id), {
+    status: 'waiting',
+    currentLotId: null,
+    currentLotSnapshot: null,
+    currentBidLakhs: 0,
+    currentBidderTeam: null,
+    currentBidderName: null,
+    lotEndsAtMs: null,
+    lastResolution: null,
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(doc(db, 'rooms', room.id, 'events', makeEventId('reset')), {
+    roomId: room.id,
+    eventType: 'system',
+    uid: user.uid,
+    teamCode: null,
+    actorName: room.hostName,
+    playerName: null,
+    amountLakhs: null,
+    message: `${room.hostName} reset the auction room to the waiting lobby.`,
+    createdAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `rooms/${room.id}`);
+  }
+}
+
+export async function createRematchRoom(
+  prevRoom: AuctionRoom,
+  hostName: string,
+  hostTeamCode: TeamCode
+): Promise<{ code: string; teamCode: TeamCode }> {
+  return createAuctionRoom({
+    mode: prevRoom.mode,
+    visibility: prevRoom.visibility,
+    bidTimerSeconds: prevRoom.bidTimerSeconds,
+    playingXiMaxOs: prevRoom.playingXiMaxOs,
+    fillBots: prevRoom.fillBots,
+    hostName: hostName || prevRoom.hostName,
+    hostTeamCode,
+  });
+}
+
 export async function sendRoomChatMessage(
   roomId: string,
   senderName: string,
@@ -957,7 +1091,7 @@ export async function sendRoomChatMessage(
   }
 }
 
-export async function fetchPublicRooms(currentUid: string): Promise<Array<AuctionRoom & { humanCount: number }>> {
+export async function fetchPublicRooms(currentUid: string): Promise<Array<AuctionRoom & { humanCount: number; isMember: boolean }>> {
   try {
     const q = query(
       collection(db, 'rooms'),

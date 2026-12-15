@@ -20,6 +20,8 @@
     background-color: var(--bg-stadium);
     color: #f4f6fb;
     letter-spacing: 0.01em;
+    overflow-x: hidden;
+    -webkit-tap-highlight-color: transparent;
   }
 }
 
@@ -37,6 +39,10 @@
     radial-gradient(ellipse 80% 45% at 50% -10%, rgba(245, 184, 46, 0.12), transparent 70%),
     radial-gradient(ellipse 50% 35% at 15% 15%, rgba(56, 189, 248, 0.06), transparent 60%),
     radial-gradient(ellipse 50% 35% at 85% 15%, rgba(16, 185, 129, 0.05), transparent 60%);
+}
+
+.safe-bottom-pad {
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
 }
 
 /* Custom sleek scrollbar for dark broadcast panels */

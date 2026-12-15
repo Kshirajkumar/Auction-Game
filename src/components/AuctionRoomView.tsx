@@ -19,6 +19,7 @@ import {
   LogIn,
   Pause,
   Play,
+  RotateCcw,
   Send,
   Settings,
   Share2,
@@ -29,7 +30,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { FRANCHISES, FRANCHISE_MAP, ROLE_LABELS } from '../data/iplData';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { AuthErrorDetails, db, handleFirestoreError, OperationType } from '../firebase';
 import {
   calcBidIncrementLabel,
   calcNextBidLakhs,
@@ -38,6 +39,7 @@ import {
   getSavedDisplayName,
   joinAuctionRoom,
   placeAuctionBid,
+  resetAuctionRoom,
   resolveCurrentLot,
   saveDisplayName,
   saveRoomRef,
@@ -58,6 +60,7 @@ import {
   TeamCode,
 } from '../types/auction';
 import { AIEvaluationBoard } from './AIEvaluationBoard';
+import { AuthErrorCard } from './AuthErrorCard';
 import { FranchiseBadge } from './FranchiseBadge';
 import { HostAiScoutPanel } from './HostAiScoutPanel';
 import { PlayerPoolDrawer } from './PlayerPoolDrawer';
@@ -69,8 +72,10 @@ interface AuctionRoomViewProps {
   user: User | null;
   authReady: boolean;
   signingIn: boolean;
-  authError: string | null;
+  authError: AuthErrorDetails | null;
+  onClearAuthError: () => void;
   onSignIn: () => Promise<void>;
+  onEnterRoom: (code: string, teamCode: TeamCode) => void;
   onLeaveRoom: () => void;
 }
 
@@ -94,7 +99,9 @@ export function AuctionRoomView({
   authReady,
   signingIn,
   authError,
+  onClearAuthError,
   onSignIn,
+  onEnterRoom,
   onLeaveRoom,
 }: AuctionRoomViewProps) {
   const upperCode = roomCode.trim().toUpperCase();
@@ -123,7 +130,9 @@ export function AuctionRoomView({
   const [expandedSquads, setExpandedSquads] = useState<Record<string, boolean>>({});
   const [showPoolDrawer, setShowPoolDrawer] = useState(false);
   const [showFinishModal, setShowFinishModal] = useState(false);
+  const [showResetModal, setShowResetModal] = useState(false);
   const [finishing, setFinishing] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const [bidding, setBidding] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [muted, setMuted] = useState(() => soundEngine.isMuted());
@@ -171,7 +180,7 @@ export function AuctionRoomView({
     return () => unsubRoom();
   }, [authReady, user?.uid, upperCode]);
 
-  // Subcollection Real-Time Subscriptions (only once room exists & user is signed in)
+  // Subcollection Real-Time Subscriptions
   useEffect(() => {
     if (!authReady || !user || !room?.id) return;
 
@@ -193,6 +202,17 @@ export function AuctionRoomView({
             displayName: mine.displayName,
             lastVisitedAt: new Date().toISOString(),
           });
+        } else {
+          // Auto-select first open or bot-controlled franchise for invitees
+          const currentTaken = list.find((p) => p.teamCode === joinTeam && !p.isBot);
+          if (currentTaken) {
+            const firstAvailable = FRANCHISES.find(
+              (f) => !list.some((p) => p.teamCode === f.code && !p.isBot)
+            );
+            if (firstAvailable) {
+              setJoinTeam(firstAvailable.code);
+            }
+          }
         }
       },
       (err) => handleFirestoreError(err, OperationType.LIST, `rooms/${room.id}/participants`)
@@ -301,7 +321,6 @@ export function AuctionRoomView({
         lastUrgentSecRef.current = null;
       }
 
-      // Host resolves right at 0ms; non-host acts as backup after 1.6s grace
       const graceMs = isHost ? 0 : -1600;
       if (endsAtMs - nowMs <= graceMs && resolvingRef.current !== room.currentLotId) {
         const expectedId = room.currentLotId!;
@@ -433,6 +452,21 @@ export function AuctionRoomView({
     }
   };
 
+  const handleResetAuction = async () => {
+    if (!room || !isHost) return;
+    setResetting(true);
+    setActionError(null);
+    try {
+      await resetAuctionRoom(room, participants, players);
+      setShowResetModal(false);
+      setStampBanner(null);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to reset auction');
+    } finally {
+      setResetting(false);
+    }
+  };
+
   const handleUpdateSettings = async (timerSec?: number, xiOsCap?: number) => {
     if (!room || !isHost) return;
     try {
@@ -497,7 +531,6 @@ export function AuctionRoomView({
     URL.revokeObjectURL(url);
   };
 
-  // Unified chronological feed of auction events + chat messages
   const unifiedFeed = useMemo(() => {
     type FeedItem =
       | { kind: 'event'; ms: number; data: AuctionEvent }
@@ -512,7 +545,7 @@ export function AuctionRoomView({
 
   if (!authReady) {
     return (
-      <div className="min-h-screen stadium-backdrop flex items-center justify-center p-6">
+      <div className="min-h-[100dvh] stadium-backdrop flex items-center justify-center p-6">
         <div className="text-sm text-[#8E9BB0]">Verifying session...</div>
       </div>
     );
@@ -520,18 +553,14 @@ export function AuctionRoomView({
 
   if (!user) {
     return (
-      <div className="min-h-screen stadium-backdrop flex items-center justify-center p-6">
-        <div className="max-w-md w-full rounded-2xl bg-[#111622] border border-white/10 p-6 sm:p-8 text-center space-y-4 shadow-2xl">
+      <div className="min-h-[100dvh] stadium-backdrop flex items-center justify-center p-4 sm:p-6">
+        <div className="max-w-md w-full rounded-2xl bg-[#111622] border border-white/10 p-5 sm:p-8 text-center space-y-4 shadow-2xl">
           <div className="text-xs font-mono-tabular font-semibold text-[#F5B82E]">ROOM {upperCode}</div>
           <h2 className="font-display text-2xl sm:text-3xl font-bold text-white">Sign In to Join Auction</h2>
           <p className="text-xs text-[#8E9BB0] leading-relaxed">
             Sign in with your Google account to enter room <strong className="text-white">{upperCode}</strong>, claim an IPL franchise seat, and bid live.
           </p>
-          {authError && (
-            <div className="rounded-xl bg-red-500/10 border border-red-500/30 px-3 py-2 text-xs text-red-200">
-              {authError}
-            </div>
-          )}
+          {authError && <AuthErrorCard error={authError} onDismiss={onClearAuthError} />}
           <div className="space-y-2.5 pt-2">
             <button
               type="button"
@@ -557,7 +586,7 @@ export function AuctionRoomView({
 
   if (loading) {
     return (
-      <div className="min-h-screen stadium-backdrop flex items-center justify-center p-6">
+      <div className="min-h-[100dvh] stadium-backdrop flex items-center justify-center p-6">
         <div className="text-sm text-[#8E9BB0]">Connecting to Auction Room {upperCode}...</div>
       </div>
     );
@@ -565,11 +594,12 @@ export function AuctionRoomView({
 
   if (errorMsg || !room) {
     return (
-      <div className="min-h-screen stadium-backdrop flex items-center justify-center p-6">
+      <div className="min-h-[100dvh] stadium-backdrop flex items-center justify-center p-4 sm:p-6">
         <div className="max-w-md w-full rounded-2xl bg-[#111622] border border-white/10 p-6 text-center space-y-4">
           <h2 className="font-display text-2xl font-bold text-white">Room Unavailable</h2>
           <p className="text-xs text-[#8E9BB0]">{errorMsg || 'Room not found.'}</p>
           <button
+            type="button"
             onClick={onLeaveRoom}
             className="px-5 py-2.5 rounded-xl bg-[#F5B82E] text-[#080B11] text-xs font-semibold"
           >
@@ -603,13 +633,14 @@ export function AuctionRoomView({
   const isUrgent = room.status === 'live' && displaySeconds > 0 && displaySeconds <= 3;
 
   const teamsUnder11 = participants.filter((p) => p.squadCount < 11);
+  const totalSoldPlayers = participants.reduce((acc, p) => acc + p.squadCount, 0);
 
   return (
-    <div className="min-h-screen stadium-backdrop flex flex-col">
+    <div className="min-h-[100dvh] stadium-backdrop flex flex-col">
       {/* Compact Broadcast Room Top Bar (<15% mobile height) */}
-      <header className="sticky top-0 z-30 border-b border-white/8 bg-[#080B11]/90 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
+      <header className="sticky top-0 z-30 border-b border-white/8 bg-[#080B11]/92 backdrop-blur-md">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2 sm:gap-3">
+          <div className="flex items-center gap-2 min-w-0">
             <span className="text-[11px] text-[#8E9BB0] hidden sm:inline">Room</span>
             <span className="font-mono-tabular text-sm font-bold text-[#F5B82E] tracking-wider">
               {room.code}
@@ -639,12 +670,12 @@ export function AuctionRoomView({
             </button>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {isHost && (room.status === 'live' || room.status === 'paused') && (
               <button
                 type="button"
                 onClick={() => setShowFinishModal(true)}
-                className="h-8 px-3 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-xs font-semibold flex items-center gap-1.5 hover:bg-emerald-500/25 transition-colors whitespace-nowrap"
+                className="h-8 px-2.5 sm:px-3 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-xs font-semibold flex items-center gap-1.5 hover:bg-emerald-500/25 transition-colors whitespace-nowrap"
               >
                 <Flag className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Finish Auction</span>
@@ -678,11 +709,11 @@ export function AuctionRoomView({
         </div>
       </header>
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-5">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-4 sm:space-y-5 safe-bottom-pad">
         {actionError && (
-          <div className="rounded-xl bg-red-500/10 border border-red-500/30 px-4 py-2.5 text-xs text-red-200 flex items-center justify-between">
+          <div className="rounded-xl bg-red-500/10 border border-red-500/30 px-4 py-2.5 text-xs text-red-200 flex items-center justify-between gap-3">
             <span>{actionError}</span>
-            <button type="button" onClick={() => setActionError(null)} className="text-red-300 hover:text-white">
+            <button type="button" onClick={() => setActionError(null)} className="text-red-300 hover:text-white shrink-0">
               Dismiss
             </button>
           </div>
@@ -690,17 +721,15 @@ export function AuctionRoomView({
 
         {/* Inline Team Claim Prompt if User Opened a Shared Link Without a Seat */}
         {!myParticipant && (room.status === 'waiting' || room.status === 'live' || room.status === 'paused') && (
-          <div className="rounded-2xl bg-[#111622] border border-[#F5B82E]/35 p-4 sm:p-5 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-semibold text-white">Join Room {room.code} as an Owner</h3>
-                <p className="text-xs text-[#8E9BB0]">
-                  Enter your name and claim an open or bot franchise seat to start bidding.
-                </p>
-              </div>
+          <div className="rounded-2xl bg-[#111622] border border-[#F5B82E]/35 p-4 sm:p-5 space-y-3 sm:space-y-4">
+            <div>
+              <h3 className="text-sm font-semibold text-white">Join Room {room.code} as an Owner</h3>
+              <p className="text-xs text-[#8E9BB0]">
+                Enter your name and claim an open or bot franchise seat to start bidding.
+              </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 sm:gap-3">
               <input
                 type="text"
                 maxLength={28}
@@ -750,827 +779,892 @@ export function AuctionRoomView({
             room={room}
             participants={participants}
             players={players}
+            myParticipant={myParticipant}
+            isHost={isHost}
+            onEnterRoom={onEnterRoom}
             onLeaveRoom={onLeaveRoom}
           />
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-            {/* Left/Primary Broadcast Column */}
-            <div className="lg:col-span-5 space-y-4">
-              {room.status === 'waiting' ? (
-                <div className="rounded-2xl bg-[#111622] border border-white/10 p-5 sm:p-6 space-y-5">
-                  <div className="flex items-start justify-between gap-4">
-                    <div>
-                      <div className="text-xs font-semibold text-[#F5B82E]">Waiting Lobby</div>
-                      <h2 className="font-display text-3xl font-bold text-white mt-0.5">
-                        {room.mode === 'mega' ? 'Mega Auction' : 'Mini Auction 2027'}
-                      </h2>
-                      <p className="text-xs text-[#8E9BB0] mt-1">
-                        Share room code <span className="font-mono-tabular text-white font-semibold">{room.code}</span> with friends or launch with practice bots.
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Franchise Seat Grid */}
-                  <div className="grid grid-cols-2 gap-2">
-                    {FRANCHISES.map((f) => {
-                      const holder = participants.find((p) => p.teamCode === f.code);
-                      return (
-                        <div
-                          key={f.code}
-                          className={`rounded-xl px-3 py-2.5 border flex items-center gap-2.5 ${
-                            holder
-                              ? 'bg-[#181F30] border-white/12'
-                              : 'bg-[#0C1019] border-white/5 opacity-55'
-                          }`}
-                        >
-                          <FranchiseBadge teamCode={f.code} size="sm" />
-                          <div className="min-w-0 flex-1">
-                            <div className="text-xs font-semibold text-white truncate">{f.city}</div>
-                            <div className="text-[11px] text-[#8E9BB0] truncate">
-                              {holder
-                                ? `${holder.displayName}${holder.isBot ? ' (Bot)' : ''}`
-                                : 'Open seat'}
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {isHost ? (
-                    <div className="space-y-3 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => handleToggleBots(!room.fillBots)}
-                        className="w-full rounded-xl px-4 py-3 bg-[#0C1019] border border-white/10 flex items-center justify-between text-xs hover:border-white/25 transition-colors"
-                      >
-                        <span className="flex items-center gap-2 text-white font-medium">
-                          <Bot className="w-4 h-4 text-emerald-400" />
-                          Fill Empty Seats with Practice Bots
-                        </span>
-                        <span
-                          className={`px-2.5 py-0.5 rounded font-semibold ${
-                            room.fillBots ? 'bg-emerald-500 text-[#080B11]' : 'bg-white/10 text-[#8E9BB0]'
-                          }`}
-                        >
-                          {room.fillBots ? 'ON' : 'OFF'}
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={handleStartAuction}
-                        className="w-full h-12 rounded-xl bg-[#F5B82E] text-[#080B11] font-bold text-sm flex items-center justify-center gap-2 hover:bg-[#f7c54f] active:scale-[0.99] transition-all"
-                      >
-                        <Play className="w-4 h-4 fill-current" />
-                        Start Live Auction
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="rounded-xl bg-[#181F30] border border-white/8 p-4 text-center text-xs text-[#9AA6BA]">
-                      Waiting for the room host to start the auction...
-                    </div>
-                  )}
-                </div>
-              ) : (
-                /* LIVE / PAUSED AUCTION STAGE CARD */
-                <div className="rounded-2xl bg-[#111622] border border-white/10 overflow-hidden shadow-2xl relative">
-                  <div className="h-1.5 w-full bg-[#080B11] overflow-hidden">
-                    <div
-                      className={`h-full transition-all duration-100 ${
-                        isUrgent ? 'bg-red-500' : room.currentBidderTeam ? 'bg-[#F5B82E]' : 'bg-emerald-500'
+          <div className="space-y-4">
+            {/* Compact Laptop/Tablet Franchise Purse Ledger Strip */}
+            {participants.length > 0 && room.status !== 'waiting' && (
+              <div className="hidden md:grid grid-cols-5 lg:grid-cols-10 gap-2">
+                {participants.map((p) => {
+                  const isMine = p.uid === user.uid && !p.isBot;
+                  const isTop = room.currentBidderTeam === p.teamCode;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('squad');
+                        setExpandedSquads((prev) => ({ ...prev, [p.teamCode]: true }));
+                      }}
+                      className={`rounded-xl px-2.5 py-2 border text-left transition-colors ${
+                        isTop
+                          ? 'bg-[#F5B82E]/15 border-[#F5B82E]'
+                          : isMine
+                            ? 'bg-[#181F30] border-emerald-500/40'
+                            : 'bg-[#111622] border-white/8 hover:border-white/20'
                       }`}
-                      style={{ width: `${timerPct}%` }}
-                    />
-                  </div>
-
-                  {/* SOLD / UNSOLD Dramatic Stamp Overlay */}
-                  <AnimatePresence>
-                    {stampBanner && (
-                      <motion.div
-                        initial={{ opacity: 0, scale: 0.92 }}
-                        animate={{ opacity: 1, scale: 1 }}
-                        exit={{ opacity: 0, scale: 1.04 }}
-                        transition={{ duration: 0.18 }}
-                        className="absolute inset-0 z-20 bg-[#080B11]/92 backdrop-blur-sm flex flex-col items-center justify-center p-6 text-center"
-                      >
-                        {stampBanner.status === 'sold' && stampBanner.teamCode ? (
-                          <>
-                            <div className="inline-flex items-center gap-2 text-xs font-bold text-emerald-400 mb-2">
-                              <Gavel className="w-4 h-4" />
-                              <span>HAMMER DOWN</span>
-                            </div>
-                            <div className="font-display text-5xl font-extrabold tracking-wider text-emerald-400">
-                              SOLD
-                            </div>
-                            <div className="text-lg font-bold text-white mt-2">{stampBanner.playerName}</div>
-                            <div className="mt-3 flex items-center gap-2.5 bg-[#181F30] border border-white/12 px-4 py-2 rounded-xl">
-                              <FranchiseBadge teamCode={stampBanner.teamCode} size="sm" />
-                              <span className="text-sm font-semibold text-white">
-                                {FRANCHISE_MAP[stampBanner.teamCode]?.name}
-                              </span>
-                              <span className="font-mono-tabular text-sm font-bold text-[#F5B82E]">
-                                ₹{formatLakhs(stampBanner.priceLakhs)}
-                              </span>
-                            </div>
-                          </>
-                        ) : (
-                          <>
-                            <div className="font-display text-5xl font-extrabold tracking-wider text-slate-400">
-                              UNSOLD
-                            </div>
-                            <div className="text-base font-semibold text-white mt-2">{stampBanner.playerName}</div>
-                            <div className="text-xs text-[#8E9BB0] mt-1">No bids received</div>
-                          </>
-                        )}
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-
-                  {currentLot ? (
-                    <div className="p-4 sm:p-5 space-y-4">
-                      <div className="flex items-start justify-between gap-4">
-                        <div className="min-w-0 space-y-1.5">
-                          <div className="flex items-center gap-2 text-xs">
-                            <span
-                              className={`font-semibold px-2 py-0.5 rounded ${
-                                currentLot.role === 'WK'
-                                  ? 'bg-emerald-500/15 text-emerald-300'
-                                  : currentLot.role === 'BAT'
-                                    ? 'bg-sky-500/15 text-sky-300'
-                                    : currentLot.role === 'AR'
-                                      ? 'bg-amber-500/15 text-amber-300'
-                                      : 'bg-rose-500/15 text-rose-300'
-                              }`}
-                            >
-                              {ROLE_LABELS[currentLot.role]}
-                            </span>
-                            <span className="text-[#8E9BB0] flex items-center gap-1">
-                              {currentLot.isOverseas && <Globe className="w-3.5 h-3.5 text-sky-400" />}
-                              <span>{currentLot.country}</span>
-                            </span>
-                            <span className="text-[#8E9BB0]">·</span>
-                            <span className="text-[#8E9BB0] truncate">{currentLot.setName}</span>
-                          </div>
-
-                          <h2 className="font-display text-3xl sm:text-4xl font-extrabold text-white leading-tight truncate">
-                            {currentLot.name}
-                          </h2>
-
-                          <div className="text-xs text-[#8E9BB0]">
-                            {currentLot.stats?.specialty || `${currentLot.stats?.battingStyle} · ${currentLot.stats?.bowlingStyle}`}
-                          </div>
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <FranchiseBadge teamCode={p.teamCode} size="xs" />
+                          <span className="text-[11px] font-bold text-white truncate">{p.teamCode}</span>
                         </div>
+                        <span className="font-mono-tabular text-[10px] text-[#8E9BB0]">{p.squadCount}</span>
+                      </div>
+                      <div className="font-mono-tabular text-[11px] font-semibold text-emerald-400 mt-1 truncate">
+                        {formatLakhs(p.purseRemainingLakhs)}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
-                        <div className="flex items-center gap-3 shrink-0">
-                          <div className="text-right">
-                            <div className="text-[10px] font-semibold text-[#8E9BB0] uppercase">
-                              {hasBidder ? 'Current Bid' : 'Base'}
-                            </div>
-                            <div
-                              className={`font-mono-tabular text-2xl sm:text-3xl font-extrabold leading-none mt-0.5 ${
-                                hasBidder ? 'text-emerald-400' : 'text-white'
-                              }`}
-                            >
-                              {formatLakhs(hasBidder ? room.currentBidLakhs : currentLot.basePriceLakhs)}
-                            </div>
-                            {room.currentBidderTeam && (
-                              <div className="mt-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#181F30] border border-white/10">
-                                <FranchiseBadge teamCode={room.currentBidderTeam} size="xs" />
-                                <span className="text-[11px] font-bold text-white">
-                                  {FRANCHISE_MAP[room.currentBidderTeam]?.city}
-                                </span>
-                              </div>
-                            )}
-                          </div>
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
+              {/* Left/Primary Broadcast Column — Sticky on Laptop */}
+              <div className="lg:col-span-5 lg:sticky lg:top-[4.5rem] space-y-4">
+                {room.status === 'waiting' ? (
+                  <div className="rounded-2xl bg-[#111622] border border-white/10 p-4 sm:p-6 space-y-4 sm:space-y-5">
+                    <div className="flex items-start justify-between gap-4">
+                      <div>
+                        <div className="text-xs font-semibold text-[#F5B82E]">Waiting Lobby</div>
+                        <h2 className="font-display text-2xl sm:text-3xl font-bold text-white mt-0.5">
+                          {room.mode === 'mega' ? 'Mega Auction' : 'Mini Auction 2027'}
+                        </h2>
+                        <p className="text-xs text-[#8E9BB0] mt-1">
+                          Share room code <span className="font-mono-tabular text-white font-semibold">{room.code}</span> with friends or launch with practice bots.
+                        </p>
+                      </div>
+                    </div>
 
+                    <div className="grid grid-cols-2 gap-2">
+                      {FRANCHISES.map((f) => {
+                        const holder = participants.find((p) => p.teamCode === f.code);
+                        return (
                           <div
-                            className={`w-14 h-14 rounded-xl border flex flex-col items-center justify-center shrink-0 transition-colors ${
-                              room.status === 'paused'
-                                ? 'bg-amber-500/10 border-amber-500/40 text-amber-300'
-                                : isUrgent
-                                  ? 'bg-red-500/15 border-red-500/60 text-red-400'
-                                  : 'bg-[#0C1019] border-white/12 text-white'
+                            key={f.code}
+                            className={`rounded-xl px-2.5 sm:px-3 py-2 sm:py-2.5 border flex items-center gap-2 sm:gap-2.5 ${
+                              holder
+                                ? 'bg-[#181F30] border-white/12'
+                                : 'bg-[#0C1019] border-white/5 opacity-55'
                             }`}
                           >
-                            <span className="font-mono-tabular text-xl font-extrabold leading-none">
-                              {room.status === 'paused' ? 'II' : displaySeconds}
-                            </span>
-                            <span className="text-[9px] font-semibold text-[#8E9BB0] mt-0.5">
-                              {room.status === 'paused' ? 'PAUSED' : 'SEC'}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-4 gap-2 rounded-xl bg-[#0C1019] border border-white/6 p-2.5 text-center">
-                        <div>
-                          <div className="text-[10px] text-[#8E9BB0]">Rating</div>
-                          <div className="font-mono-tabular text-xs font-bold text-[#F5B82E]">
-                            {currentLot.stats?.rating ?? 80}
-                          </div>
-                        </div>
-                        <div>
-                          <div className="text-[10px] text-[#8E9BB0]">Matches</div>
-                          <div className="font-mono-tabular text-xs font-bold text-white">
-                            {currentLot.stats?.matches ?? 0}
-                          </div>
-                        </div>
-                        <div>
-                          <div className="text-[10px] text-[#8E9BB0]">
-                            {currentLot.role === 'BOWL' ? 'Wickets' : 'Runs'}
-                          </div>
-                          <div className="font-mono-tabular text-xs font-bold text-white">
-                            {currentLot.role === 'BOWL'
-                              ? currentLot.stats?.wickets ?? 0
-                              : currentLot.stats?.runs ?? 0}
-                          </div>
-                        </div>
-                        <div>
-                          <div className="text-[10px] text-[#8E9BB0]">
-                            {currentLot.role === 'BOWL' ? 'Economy' : 'Strike Rate'}
-                          </div>
-                          <div className="font-mono-tabular text-xs font-bold text-white">
-                            {currentLot.role === 'BOWL'
-                              ? currentLot.stats?.economy ?? 0
-                              : currentLot.stats?.strikeRate ?? 0}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2.5 pt-1">
-                        <div className="shrink-0 text-left">
-                          <div className="text-[10px] text-[#8E9BB0]">Purse</div>
-                          <div className="font-mono-tabular text-xs font-bold text-emerald-400">
-                            {myParticipant ? formatLakhs(myParticipant.purseRemainingLakhs) : '—'}
-                          </div>
-                          {myParticipant && (
-                            <div className="font-mono-tabular text-[10px] text-[#8E9BB0]">
-                              OS {myParticipant.overseasCount}/8 · {myParticipant.squadCount}/25
-                            </div>
-                          )}
-                        </div>
-
-                        <button
-                          type="button"
-                          disabled={Boolean(bidDisabledReason) || bidding}
-                          onClick={handlePlaceBid}
-                          className={`flex-1 h-12 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-all active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed ${
-                            !hasBidder
-                              ? 'bg-emerald-500 text-[#080B11] hover:bg-emerald-400'
-                              : 'bg-[#F5B82E] text-[#080B11] hover:bg-[#f7c54f]'
-                          }`}
-                        >
-                          {bidDisabledReason ? (
-                            <span className="text-xs">{bidDisabledReason}</span>
-                          ) : (
-                            <>
-                              <Gavel className="w-4 h-4" />
-                              <span className="font-mono-tabular">
-                                BID {formatLakhs(nextBidLakhs)} {hasBidder ? `(${incrementLabel})` : ''}
-                              </span>
-                            </>
-                          )}
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => setShowPoolDrawer(true)}
-                          className="w-12 h-12 rounded-xl bg-[#181F30] border border-white/10 text-white flex items-center justify-center hover:border-white/25 transition-colors shrink-0"
-                          title="View Player Pool"
-                          aria-label="View Player Pool"
-                        >
-                          <ListFilter className="w-5 h-5" />
-                        </button>
-                      </div>
-
-                      {isHost && (
-                        <div className="pt-2 border-t border-white/8 flex items-center justify-between gap-2">
-                          <button
-                            type="button"
-                            onClick={handleTogglePause}
-                            className="flex-1 h-9 rounded-lg bg-[#181F30] border border-white/10 text-xs font-medium text-white flex items-center justify-center gap-1.5 hover:border-white/25"
-                          >
-                            {room.status === 'paused' ? (
-                              <>
-                                <Play className="w-3.5 h-3.5 text-emerald-400" /> Resume
-                              </>
-                            ) : (
-                              <>
-                                <Pause className="w-3.5 h-3.5 text-amber-400" /> Pause
-                              </>
-                            )}
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={handleSkipLot}
-                            className="flex-1 h-9 rounded-lg bg-[#181F30] border border-white/10 text-xs font-medium text-white flex items-center justify-center gap-1.5 hover:border-white/25"
-                          >
-                            <SkipForward className="w-3.5 h-3.5 text-[#F5B82E]" /> Skip Lot
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => setShowFinishModal(true)}
-                            className="flex-1 h-9 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-xs font-semibold text-emerald-300 flex items-center justify-center gap-1.5 hover:bg-emerald-500/25"
-                          >
-                            <Flag className="w-3.5 h-3.5" /> Pick XI
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="p-10 text-center text-sm text-[#8E9BB0]">Loading next player...</div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {/* Right/Secondary Tabbed Workspace */}
-            <div className="lg:col-span-7 rounded-2xl bg-[#111622] border border-white/10 overflow-hidden">
-              <div className="flex items-center border-b border-white/8 bg-[#0C1019] overflow-x-auto">
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('activity')}
-                  className={`flex-1 min-w-[90px] py-3 px-3 text-xs font-semibold flex items-center justify-center gap-1.5 border-b-2 transition-colors whitespace-nowrap ${
-                    activeTab === 'activity'
-                      ? 'text-[#F5B82E] border-[#F5B82E] bg-[#111622]'
-                      : 'text-[#8E9BB0] border-transparent hover:text-white'
-                  }`}
-                >
-                  <Activity className="w-3.5 h-3.5" />
-                  <span>Activity ({events.length})</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('squad')}
-                  className={`flex-1 min-w-[90px] py-3 px-3 text-xs font-semibold flex items-center justify-center gap-1.5 border-b-2 transition-colors whitespace-nowrap ${
-                    activeTab === 'squad'
-                      ? 'text-[#F5B82E] border-[#F5B82E] bg-[#111622]'
-                      : 'text-[#8E9BB0] border-transparent hover:text-white'
-                  }`}
-                >
-                  <Briefcase className="w-3.5 h-3.5" />
-                  <span>Squad ({myParticipant?.squadCount ?? 0})</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('community')}
-                  className={`flex-1 min-w-[90px] py-3 px-3 text-xs font-semibold flex items-center justify-center gap-1.5 border-b-2 transition-colors whitespace-nowrap ${
-                    activeTab === 'community'
-                      ? 'text-[#F5B82E] border-[#F5B82E] bg-[#111622]'
-                      : 'text-[#8E9BB0] border-transparent hover:text-white'
-                  }`}
-                >
-                  <Users className="w-3.5 h-3.5" />
-                  <span>Community</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('settings')}
-                  className={`flex-1 min-w-[85px] py-3 px-3 text-xs font-semibold flex items-center justify-center gap-1.5 border-b-2 transition-colors whitespace-nowrap ${
-                    activeTab === 'settings'
-                      ? 'text-[#F5B82E] border-[#F5B82E] bg-[#111622]'
-                      : 'text-[#8E9BB0] border-transparent hover:text-white'
-                  }`}
-                >
-                  <Settings className="w-3.5 h-3.5" />
-                  <span>Settings</span>
-                </button>
-
-                {/* HOST-ONLY AI SCOUT TAB — Never rendered for non-hosts */}
-                {isHost && (
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('ai_scout')}
-                    className={`flex-1 min-w-[95px] py-3 px-3 text-xs font-semibold flex items-center justify-center gap-1.5 border-b-2 transition-colors whitespace-nowrap ${
-                      activeTab === 'ai_scout'
-                        ? 'text-[#F5B82E] border-[#F5B82E] bg-[#111622]'
-                        : 'text-emerald-400 border-transparent hover:text-emerald-300'
-                    }`}
-                  >
-                    <Shield className="w-3.5 h-3.5" />
-                    <span>AI Scout</span>
-                  </button>
-                )}
-              </div>
-
-              <div className="p-4">
-                {/* TAB 1: ACTIVITY & LIVE CHAT */}
-                {activeTab === 'activity' && (
-                  <div className="flex flex-col h-[460px]">
-                    <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
-                      {unifiedFeed.map((item) => {
-                        if (item.kind === 'chat') {
-                          const msg = item.data;
-                          if (msg.msgType === 'reaction') {
-                            return (
-                              <div key={msg.id} className="flex items-center gap-2 text-xs text-[#8E9BB0]">
-                                {msg.teamCode && <FranchiseBadge teamCode={msg.teamCode} size="xs" />}
-                                <span className="text-white font-medium">{msg.senderName}</span>
-                                <span>reacted</span>
-                                <span className="text-base">{msg.content}</span>
-                              </div>
-                            );
-                          }
-                          return (
-                            <div
-                              key={msg.id}
-                              className="rounded-xl bg-[#181F30]/80 border border-white/6 px-3 py-2 text-xs"
-                            >
-                              <div className="flex items-center gap-2 mb-0.5">
-                                {msg.teamCode && <FranchiseBadge teamCode={msg.teamCode} size="xs" />}
-                                <span className="font-semibold text-white">{msg.senderName}</span>
-                                {msg.teamCode && (
-                                  <span className="text-[10px] text-[#F5B82E]">{msg.teamCode}</span>
-                                )}
-                              </div>
-                              <div className="text-slate-200 pl-7">{msg.content}</div>
-                            </div>
-                          );
-                        }
-
-                        const ev = item.data;
-                        if (ev.eventType === 'sold' && ev.teamCode) {
-                          const f = FRANCHISE_MAP[ev.teamCode];
-                          return (
-                            <div
-                              key={ev.id}
-                              className="rounded-xl bg-[#181F30] border border-emerald-500/30 p-3 space-y-1"
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <div className="flex items-center gap-2">
-                                  <FranchiseBadge teamCode={ev.teamCode} size="sm" />
-                                  <span className="text-xs font-bold text-white">
-                                    {ev.actorName} · {f?.city}
-                                  </span>
-                                </div>
-                                <span className="text-[11px] font-bold text-emerald-400">SOLD</span>
-                              </div>
-                              <div className="flex items-center justify-between text-xs pl-9">
-                                <span className="text-sky-300 font-semibold">{ev.playerName}</span>
-                                <span className="font-mono-tabular font-bold text-emerald-400">
-                                  ₹{formatLakhs(ev.amountLakhs ?? 0)}
-                                </span>
-                              </div>
-                              <div className="text-[11px] text-[#8E9BB0] pl-9">
-                                {f?.name} welcomes {ev.playerName}! #{f?.tagline.replace(/\s+/g, '')}
+                            <FranchiseBadge teamCode={f.code} size="sm" />
+                            <div className="min-w-0 flex-1">
+                              <div className="text-xs font-semibold text-white truncate">{f.city}</div>
+                              <div className="text-[11px] text-[#8E9BB0] truncate">
+                                {holder
+                                  ? `${holder.displayName}${holder.isBot ? ' (Bot)' : ''}`
+                                  : 'Open seat'}
                               </div>
                             </div>
-                          );
-                        }
-
-                        if (ev.eventType === 'unsold') {
-                          return (
-                            <div key={ev.id} className="flex items-center gap-2 text-xs text-[#8E9BB0] px-1">
-                              <span className="text-rose-400 font-bold">×</span>
-                              <span className="text-white font-medium">{ev.playerName}</span>
-                              <span>went UNSOLD</span>
-                            </div>
-                          );
-                        }
-
-                        if (ev.eventType === 'bid' && ev.teamCode) {
-                          return (
-                            <div key={ev.id} className="flex items-center gap-2 text-xs px-1">
-                              <Gavel className="w-3.5 h-3.5 text-[#F5B82E] shrink-0" />
-                              <FranchiseBadge teamCode={ev.teamCode} size="xs" />
-                              <span className="text-sky-300 font-medium">{FRANCHISE_MAP[ev.teamCode]?.city}</span>
-                              <span className="text-[#8E9BB0]">bid</span>
-                              <span className="font-mono-tabular font-bold text-[#F5B82E]">
-                                {formatLakhs(ev.amountLakhs ?? 0)}
-                              </span>
-                              <span className="text-[#8E9BB0]">for</span>
-                              <span className="text-white font-medium truncate">{ev.playerName}</span>
-                            </div>
-                          );
-                        }
-
-                        return (
-                          <div key={ev.id} className="text-[11px] text-[#8E9BB0] px-1 py-0.5">
-                            · {ev.message}
                           </div>
                         );
                       })}
                     </div>
 
-                    <div className="pt-3 border-t border-white/8 space-y-2">
-                      <div className="flex items-center gap-1.5">
-                        {QUICK_REACTIONS.map((emoji) => (
-                          <button
-                            key={emoji}
-                            type="button"
-                            onClick={() => handleSendChat(emoji, 'reaction')}
-                            className="px-2.5 py-1 rounded-lg bg-[#181F30] border border-white/8 hover:border-white/25 text-sm transition-colors"
-                          >
-                            {emoji}
-                          </button>
-                        ))}
-                      </div>
-                      <form
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          handleSendChat(chatInput, 'text');
-                        }}
-                        className="flex items-center gap-2"
-                      >
-                        <input
-                          type="text"
-                          maxLength={240}
-                          value={chatInput}
-                          onChange={(e) => setChatInput(e.target.value)}
-                          placeholder="Send a message to the room..."
-                          className="flex-1 h-10 px-3.5 rounded-xl bg-[#080B11] border border-white/10 text-xs text-white placeholder-[#5B677D] focus:outline-none focus:border-[#F5B82E]"
-                        />
+                    {isHost ? (
+                      <div className="space-y-3 pt-1">
                         <button
-                          type="submit"
-                          disabled={!chatInput.trim()}
-                          className="h-10 px-3.5 rounded-xl bg-[#F5B82E] text-[#080B11] flex items-center justify-center hover:bg-[#f7c54f] disabled:opacity-40"
-                          aria-label="Send message"
+                          type="button"
+                          onClick={() => handleToggleBots(!room.fillBots)}
+                          className="w-full rounded-xl px-4 py-3 bg-[#0C1019] border border-white/10 flex items-center justify-between gap-3 text-xs hover:border-white/25 transition-colors"
                         >
-                          <Send className="w-4 h-4" />
-                        </button>
-                      </form>
-                    </div>
-                  </div>
-                )}
-
-                {/* TAB 2: SQUADS ACCORDION */}
-                {activeTab === 'squad' && (
-                  <div className="space-y-2.5 max-h-[460px] overflow-y-auto pr-1">
-                    {participants.map((team) => {
-                      const isExpanded = Boolean(expandedSquads[team.teamCode]);
-                      const teamPlayers = players.filter(
-                        (p) =>
-                          p.soldToTeam === team.teamCode &&
-                          (p.status === 'sold' || p.status === 'retained')
-                      );
-                      const spent = Math.max(0, room.startingPurseLakhs - team.purseRemainingLakhs);
-                      const grouped: Record<PlayerRole, RoomPlayer[]> = {
-                        WK: teamPlayers.filter((p) => p.role === 'WK'),
-                        BAT: teamPlayers.filter((p) => p.role === 'BAT'),
-                        AR: teamPlayers.filter((p) => p.role === 'AR'),
-                        BOWL: teamPlayers.filter((p) => p.role === 'BOWL'),
-                      };
-
-                      return (
-                        <div
-                          key={team.id}
-                          className="rounded-xl bg-[#0C1019] border border-white/8 overflow-hidden"
-                        >
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setExpandedSquads((prev) => ({
-                                ...prev,
-                                [team.teamCode]: !prev[team.teamCode],
-                              }))
-                            }
-                            className="w-full px-4 py-3 flex items-center justify-between gap-3 hover:bg-white/[0.02]"
+                          <span className="flex items-center gap-2 text-white font-medium text-left">
+                            <Bot className="w-4 h-4 text-emerald-400 shrink-0" />
+                            <span>Fill Empty Seats with Practice Bots</span>
+                          </span>
+                          <span
+                            className={`px-2.5 py-0.5 rounded font-semibold shrink-0 ${
+                              room.fillBots ? 'bg-emerald-500 text-[#080B11]' : 'bg-white/10 text-[#8E9BB0]'
+                            }`}
                           >
-                            <div className="flex items-center gap-3 min-w-0">
-                              <FranchiseBadge teamCode={team.teamCode} size="sm" />
-                              <div className="text-left min-w-0">
-                                <div className="flex items-center gap-2">
-                                  <span className="text-sm font-semibold text-white truncate">
-                                    {team.displayName}
-                                  </span>
-                                  {team.isHost && (
-                                    <span className="text-[10px] font-bold text-purple-300">HOST</span>
-                                  )}
-                                  {team.uid === user.uid && !team.isBot && (
-                                    <span className="text-[10px] font-bold text-[#F5B82E]">YOU</span>
-                                  )}
-                                  {team.isBot && (
-                                    <span className="text-[10px] font-bold text-sky-300">BOT</span>
-                                  )}
-                                </div>
-                                <div className="text-[11px] text-[#8E9BB0] font-mono-tabular">
-                                  {FRANCHISE_MAP[team.teamCode]?.city} · {team.squadCount} players · OS {team.overseasCount}/8
-                                </div>
+                            {room.fillBots ? 'ON' : 'OFF'}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={handleStartAuction}
+                          className="w-full h-12 rounded-xl bg-[#F5B82E] text-[#080B11] font-bold text-sm flex items-center justify-center gap-2 hover:bg-[#f7c54f] active:scale-[0.99] transition-all"
+                        >
+                          <Play className="w-4 h-4 fill-current" />
+                          Start Live Auction
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="rounded-xl bg-[#181F30] border border-white/8 p-4 text-center text-xs text-[#9AA6BA]">
+                        Waiting for the room host to start the auction...
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="rounded-2xl bg-[#111622] border border-white/10 overflow-hidden shadow-2xl relative">
+                    <div className="h-1.5 w-full bg-[#080B11] overflow-hidden">
+                      <div
+                        className={`h-full transition-all duration-100 ${
+                          isUrgent ? 'bg-red-500' : room.currentBidderTeam ? 'bg-[#F5B82E]' : 'bg-emerald-500'
+                        }`}
+                        style={{ width: `${timerPct}%` }}
+                      />
+                    </div>
+
+                    <AnimatePresence>
+                      {stampBanner && (
+                        <motion.div
+                          initial={{ opacity: 0, scale: 0.92 }}
+                          animate={{ opacity: 1, scale: 1 }}
+                          exit={{ opacity: 0, scale: 1.04 }}
+                          transition={{ duration: 0.18 }}
+                          className="absolute inset-0 z-20 bg-[#080B11]/92 backdrop-blur-sm flex flex-col items-center justify-center p-6 text-center"
+                        >
+                          {stampBanner.status === 'sold' && stampBanner.teamCode ? (
+                            <>
+                              <div className="inline-flex items-center gap-2 text-xs font-bold text-emerald-400 mb-2">
+                                <Gavel className="w-4 h-4" />
+                                <span>HAMMER DOWN</span>
                               </div>
-                            </div>
-
-                            <div className="flex items-center gap-3 shrink-0">
-                              <span className="font-mono-tabular text-xs font-bold text-emerald-400">
-                                {formatLakhs(team.purseRemainingLakhs)}
-                              </span>
-                              {isExpanded ? (
-                                <ChevronUp className="w-4 h-4 text-[#8E9BB0]" />
-                              ) : (
-                                <ChevronDown className="w-4 h-4 text-[#8E9BB0]" />
-                              )}
-                            </div>
-                          </button>
-
-                          {isExpanded && (
-                            <div className="px-4 pb-4 pt-2 border-t border-white/6 space-y-3">
-                              <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono-tabular">
-                                <div className="flex items-center gap-3">
-                                  <span className="text-[#8E9BB0]">
-                                    OS: <strong className="text-sky-400">{team.overseasCount}/8</strong>
-                                  </span>
-                                  <span className="text-[#8E9BB0]">
-                                    Purse:{' '}
-                                    <strong className="text-emerald-400">
-                                      {formatLakhs(team.purseRemainingLakhs)}
-                                    </strong>
-                                  </span>
-                                </div>
-                                <span className="text-[#8E9BB0]">
-                                  Spent: <strong className="text-[#F5B82E]">{formatLakhs(spent)}</strong>
+                              <div className="font-display text-5xl font-extrabold tracking-wider text-emerald-400">
+                                SOLD
+                              </div>
+                              <div className="text-lg font-bold text-white mt-2">{stampBanner.playerName}</div>
+                              <div className="mt-3 flex items-center gap-2.5 bg-[#181F30] border border-white/12 px-4 py-2 rounded-xl">
+                                <FranchiseBadge teamCode={stampBanner.teamCode} size="sm" />
+                                <span className="text-sm font-semibold text-white">
+                                  {FRANCHISE_MAP[stampBanner.teamCode]?.name}
+                                </span>
+                                <span className="font-mono-tabular text-sm font-bold text-[#F5B82E]">
+                                  ₹{formatLakhs(stampBanner.priceLakhs)}
                                 </span>
                               </div>
+                            </>
+                          ) : (
+                            <>
+                              <div className="font-display text-5xl font-extrabold tracking-wider text-slate-400">
+                                UNSOLD
+                              </div>
+                              <div className="text-base font-semibold text-white mt-2">{stampBanner.playerName}</div>
+                              <div className="text-xs text-[#8E9BB0] mt-1">No bids received</div>
+                            </>
+                          )}
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
 
-                              {teamPlayers.length === 0 ? (
-                                <div className="text-xs text-[#8E9BB0] py-2">No players acquired yet.</div>
-                              ) : (
-                                (['WK', 'BAT', 'AR', 'BOWL'] as PlayerRole[]).map((role) => {
-                                  const list = grouped[role];
-                                  if (list.length === 0) return null;
-                                  return (
-                                    <div key={role} className="space-y-1">
-                                      <div className="text-[10px] font-bold text-emerald-400 tracking-wider uppercase">
-                                        {ROLE_LABELS[role]} ({list.length})
-                                      </div>
-                                      <div className="space-y-1">
-                                        {list.map((pl) => (
-                                          <div
-                                            key={pl.id}
-                                            className="flex items-center justify-between text-xs py-1 border-b border-white/[0.04] last:border-0"
-                                          >
-                                            <div className="flex items-center gap-1.5 min-w-0">
-                                              <span className="text-white font-medium truncate">{pl.name}</span>
-                                              {pl.isOverseas && (
-                                                <Globe className="w-3 h-3 text-sky-400 shrink-0" />
-                                              )}
-                                              {pl.status === 'retained' && (
-                                                <span className="text-[10px] text-[#F5B82E]">Retained</span>
-                                              )}
-                                            </div>
-                                            <span className="font-mono-tabular font-semibold text-emerald-400 shrink-0">
-                                              {formatLakhs(pl.soldPriceLakhs ?? pl.basePriceLakhs)}
-                                            </span>
-                                          </div>
-                                        ))}
-                                      </div>
-                                    </div>
-                                  );
-                                })
+                    {currentLot ? (
+                      <div className="p-4 sm:p-5 space-y-4">
+                        <div className="flex items-start justify-between gap-3 sm:gap-4">
+                          <div className="min-w-0 space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                              <span
+                                className={`font-semibold px-2 py-0.5 rounded ${
+                                  currentLot.role === 'WK'
+                                    ? 'bg-emerald-500/15 text-emerald-300'
+                                    : currentLot.role === 'BAT'
+                                      ? 'bg-sky-500/15 text-sky-300'
+                                      : currentLot.role === 'AR'
+                                        ? 'bg-amber-500/15 text-amber-300'
+                                        : 'bg-rose-500/15 text-rose-300'
+                                }`}
+                              >
+                                {ROLE_LABELS[currentLot.role]}
+                              </span>
+                              <span className="text-[#8E9BB0] flex items-center gap-1">
+                                {currentLot.isOverseas && <Globe className="w-3.5 h-3.5 text-sky-400" />}
+                                <span>{currentLot.country}</span>
+                              </span>
+                              <span className="text-[#8E9BB0] hidden sm:inline">·</span>
+                              <span className="text-[#8E9BB0] truncate">{currentLot.setName}</span>
+                            </div>
+
+                            <h2 className="font-display text-2xl sm:text-3xl lg:text-4xl font-extrabold text-white leading-tight truncate">
+                              {currentLot.name}
+                            </h2>
+
+                            <div className="text-xs text-[#8E9BB0] line-clamp-1">
+                              {currentLot.stats?.specialty || `${currentLot.stats?.battingStyle} · ${currentLot.stats?.bowlingStyle}`}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+                            <div className="text-right">
+                              <div className="text-[10px] font-semibold text-[#8E9BB0] uppercase">
+                                {hasBidder ? 'Current Bid' : 'Base'}
+                              </div>
+                              <div
+                                className={`font-mono-tabular text-xl sm:text-3xl font-extrabold leading-none mt-0.5 ${
+                                  hasBidder ? 'text-emerald-400' : 'text-white'
+                                }`}
+                              >
+                                {formatLakhs(hasBidder ? room.currentBidLakhs : currentLot.basePriceLakhs)}
+                              </div>
+                              {room.currentBidderTeam && (
+                                <div className="mt-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#181F30] border border-white/10">
+                                  <FranchiseBadge teamCode={room.currentBidderTeam} size="xs" />
+                                  <span className="text-[11px] font-bold text-white">
+                                    {FRANCHISE_MAP[room.currentBidderTeam]?.city}
+                                  </span>
+                                </div>
                               )}
+                            </div>
 
-                              <div className="grid grid-cols-2 gap-2 pt-2">
-                                <button
-                                  type="button"
-                                  onClick={() => handleDownloadSquad(team)}
-                                  className="h-9 rounded-lg bg-[#181F30] border border-white/10 text-xs font-medium text-white flex items-center justify-center gap-1.5 hover:border-white/25"
+                            <div
+                              className={`w-12 h-12 sm:w-14 sm:h-14 rounded-xl border flex flex-col items-center justify-center shrink-0 transition-colors ${
+                                room.status === 'paused'
+                                  ? 'bg-amber-500/10 border-amber-500/40 text-amber-300'
+                                  : isUrgent
+                                    ? 'bg-red-500/15 border-red-500/60 text-red-400'
+                                    : 'bg-[#0C1019] border-white/12 text-white'
+                              }`}
+                            >
+                              <span className="font-mono-tabular text-lg sm:text-xl font-extrabold leading-none">
+                                {room.status === 'paused' ? 'II' : displaySeconds}
+                              </span>
+                              <span className="text-[9px] font-semibold text-[#8E9BB0] mt-0.5">
+                                {room.status === 'paused' ? 'PAUSED' : 'SEC'}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-4 gap-2 rounded-xl bg-[#0C1019] border border-white/6 p-2.5 text-center">
+                          <div>
+                            <div className="text-[10px] text-[#8E9BB0]">Rating</div>
+                            <div className="font-mono-tabular text-xs font-bold text-[#F5B82E]">
+                              {currentLot.stats?.rating ?? 80}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-[#8E9BB0]">Matches</div>
+                            <div className="font-mono-tabular text-xs font-bold text-white">
+                              {currentLot.stats?.matches ?? 0}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-[#8E9BB0]">
+                              {currentLot.role === 'BOWL' ? 'Wickets' : 'Runs'}
+                            </div>
+                            <div className="font-mono-tabular text-xs font-bold text-white">
+                              {currentLot.role === 'BOWL'
+                                ? currentLot.stats?.wickets ?? 0
+                                : currentLot.stats?.runs ?? 0}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-[#8E9BB0]">
+                              {currentLot.role === 'BOWL' ? 'Economy' : 'Strike Rate'}
+                            </div>
+                            <div className="font-mono-tabular text-xs font-bold text-white">
+                              {currentLot.role === 'BOWL'
+                                ? currentLot.stats?.economy ?? 0
+                                : currentLot.stats?.strikeRate ?? 0}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 sm:gap-2.5 pt-1">
+                          <div className="shrink-0 text-left">
+                            <div className="text-[10px] text-[#8E9BB0]">Purse</div>
+                            <div className="font-mono-tabular text-xs font-bold text-emerald-400">
+                              {myParticipant ? formatLakhs(myParticipant.purseRemainingLakhs) : '—'}
+                            </div>
+                            {myParticipant && (
+                              <div className="font-mono-tabular text-[10px] text-[#8E9BB0]">
+                                OS {myParticipant.overseasCount}/8 · {myParticipant.squadCount}/25
+                              </div>
+                            )}
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={Boolean(bidDisabledReason) || bidding}
+                            onClick={handlePlaceBid}
+                            className={`flex-1 h-12 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed ${
+                              !hasBidder
+                                ? 'bg-emerald-500 text-[#080B11] hover:bg-emerald-400'
+                                : 'bg-[#F5B82E] text-[#080B11] hover:bg-[#f7c54f]'
+                            }`}
+                          >
+                            {bidDisabledReason ? (
+                              <span className="text-xs">{bidDisabledReason}</span>
+                            ) : (
+                              <>
+                                <Gavel className="w-4 h-4 shrink-0" />
+                                <span className="font-mono-tabular">
+                                  BID {formatLakhs(nextBidLakhs)} {hasBidder ? `(${incrementLabel})` : ''}
+                                </span>
+                              </>
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setShowPoolDrawer(true)}
+                            className="w-12 h-12 rounded-xl bg-[#181F30] border border-white/10 text-white flex items-center justify-center hover:border-white/25 transition-colors shrink-0"
+                            title="View Player Pool"
+                            aria-label="View Player Pool"
+                          >
+                            <ListFilter className="w-5 h-5" />
+                          </button>
+                        </div>
+
+                        {isHost && (
+                          <div className="pt-2 border-t border-white/8 flex items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={handleTogglePause}
+                              className="flex-1 h-9 rounded-lg bg-[#181F30] border border-white/10 text-xs font-medium text-white flex items-center justify-center gap-1.5 hover:border-white/25"
+                            >
+                              {room.status === 'paused' ? (
+                                <>
+                                  <Play className="w-3.5 h-3.5 text-emerald-400" /> Resume
+                                </>
+                              ) : (
+                                <>
+                                  <Pause className="w-3.5 h-3.5 text-amber-400" /> Pause
+                                </>
+                              )}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={handleSkipLot}
+                              className="flex-1 h-9 rounded-lg bg-[#181F30] border border-white/10 text-xs font-medium text-white flex items-center justify-center gap-1.5 hover:border-white/25"
+                            >
+                              <SkipForward className="w-3.5 h-3.5 text-[#F5B82E]" /> Skip Lot
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => setShowFinishModal(true)}
+                              className="flex-1 h-9 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-xs font-semibold text-emerald-300 flex items-center justify-center gap-1.5 hover:bg-emerald-500/25"
+                            >
+                              <Flag className="w-3.5 h-3.5" /> Pick XI
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="p-10 text-center text-sm text-[#8E9BB0]">Loading next player...</div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Right/Secondary Tabbed Workspace */}
+              <div className="lg:col-span-7 rounded-2xl bg-[#111622] border border-white/10 overflow-hidden">
+                <div className="flex items-center border-b border-white/8 bg-[#0C1019] overflow-x-auto">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('activity')}
+                    className={`flex-1 min-w-[88px] py-3 px-3 text-xs font-semibold flex items-center justify-center gap-1.5 border-b-2 transition-colors whitespace-nowrap ${
+                      activeTab === 'activity'
+                        ? 'text-[#F5B82E] border-[#F5B82E] bg-[#111622]'
+                        : 'text-[#8E9BB0] border-transparent hover:text-white'
+                    }`}
+                  >
+                    <Activity className="w-3.5 h-3.5" />
+                    <span>Activity ({events.length})</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('squad')}
+                    className={`flex-1 min-w-[88px] py-3 px-3 text-xs font-semibold flex items-center justify-center gap-1.5 border-b-2 transition-colors whitespace-nowrap ${
+                      activeTab === 'squad'
+                        ? 'text-[#F5B82E] border-[#F5B82E] bg-[#111622]'
+                        : 'text-[#8E9BB0] border-transparent hover:text-white'
+                    }`}
+                  >
+                    <Briefcase className="w-3.5 h-3.5" />
+                    <span>Squad ({myParticipant?.squadCount ?? 0})</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('community')}
+                    className={`flex-1 min-w-[85px] py-3 px-3 text-xs font-semibold flex items-center justify-center gap-1.5 border-b-2 transition-colors whitespace-nowrap ${
+                      activeTab === 'community'
+                        ? 'text-[#F5B82E] border-[#F5B82E] bg-[#111622]'
+                        : 'text-[#8E9BB0] border-transparent hover:text-white'
+                    }`}
+                  >
+                    <Users className="w-3.5 h-3.5" />
+                    <span>Owners</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('settings')}
+                    className={`flex-1 min-w-[82px] py-3 px-3 text-xs font-semibold flex items-center justify-center gap-1.5 border-b-2 transition-colors whitespace-nowrap ${
+                      activeTab === 'settings'
+                        ? 'text-[#F5B82E] border-[#F5B82E] bg-[#111622]'
+                        : 'text-[#8E9BB0] border-transparent hover:text-white'
+                    }`}
+                  >
+                    <Settings className="w-3.5 h-3.5" />
+                    <span>Settings</span>
+                  </button>
+
+                  {/* HOST-ONLY AI SCOUT TAB — Never rendered for non-hosts */}
+                  {isHost && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('ai_scout')}
+                      className={`flex-1 min-w-[92px] py-3 px-3 text-xs font-semibold flex items-center justify-center gap-1.5 border-b-2 transition-colors whitespace-nowrap ${
+                        activeTab === 'ai_scout'
+                          ? 'text-[#F5B82E] border-[#F5B82E] bg-[#111622]'
+                          : 'text-emerald-400 border-transparent hover:text-emerald-300'
+                      }`}
+                    >
+                      <Shield className="w-3.5 h-3.5" />
+                      <span>AI Scout</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="p-3.5 sm:p-4">
+                  {/* TAB 1: ACTIVITY & LIVE CHAT */}
+                  {activeTab === 'activity' && (
+                    <div className="flex flex-col h-[400px] sm:h-[460px] lg:h-[520px]">
+                      <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
+                        {unifiedFeed.length === 0 ? (
+                          <div className="py-12 text-center text-xs text-[#8E9BB0]">
+                            No bids or chat messages yet. Say hello to the table!
+                          </div>
+                        ) : (
+                          unifiedFeed.map((item) => {
+                            if (item.kind === 'chat') {
+                              const msg = item.data;
+                              if (msg.msgType === 'reaction') {
+                                return (
+                                  <div key={msg.id} className="flex items-center gap-2 text-xs text-[#8E9BB0]">
+                                    {msg.teamCode && <FranchiseBadge teamCode={msg.teamCode} size="xs" />}
+                                    <span className="text-white font-medium">{msg.senderName}</span>
+                                    <span>reacted</span>
+                                    <span className="text-base">{msg.content}</span>
+                                  </div>
+                                );
+                              }
+                              return (
+                                <div
+                                  key={msg.id}
+                                  className="rounded-xl bg-[#181F30]/80 border border-white/6 px-3 py-2 text-xs"
                                 >
-                                  <Download className="w-3.5 h-3.5" /> Save
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={handleCopyInvite}
-                                  className="h-9 rounded-lg bg-[#181F30] border border-white/10 text-xs font-medium text-sky-400 flex items-center justify-center gap-1.5 hover:border-white/25"
+                                  <div className="flex items-center gap-2 mb-0.5">
+                                    {msg.teamCode && <FranchiseBadge teamCode={msg.teamCode} size="xs" />}
+                                    <span className="font-semibold text-white">{msg.senderName}</span>
+                                    {msg.teamCode && (
+                                      <span className="text-[10px] text-[#F5B82E]">{msg.teamCode}</span>
+                                    )}
+                                  </div>
+                                  <div className="text-slate-200 pl-7 break-words">{msg.content}</div>
+                                </div>
+                              );
+                            }
+
+                            const ev = item.data;
+                            if (ev.eventType === 'sold' && ev.teamCode) {
+                              const f = FRANCHISE_MAP[ev.teamCode];
+                              return (
+                                <div
+                                  key={ev.id}
+                                  className="rounded-xl bg-[#181F30] border border-emerald-500/30 p-3 space-y-1"
                                 >
-                                  <Share2 className="w-3.5 h-3.5" /> Share
-                                </button>
+                                  <div className="flex items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2">
+                                      <FranchiseBadge teamCode={ev.teamCode} size="sm" />
+                                      <span className="text-xs font-bold text-white">
+                                        {ev.actorName} · {f?.city}
+                                      </span>
+                                    </div>
+                                    <span className="text-[11px] font-bold text-emerald-400">SOLD</span>
+                                  </div>
+                                  <div className="flex items-center justify-between text-xs pl-9">
+                                    <span className="text-sky-300 font-semibold">{ev.playerName}</span>
+                                    <span className="font-mono-tabular font-bold text-emerald-400">
+                                      ₹{formatLakhs(ev.amountLakhs ?? 0)}
+                                    </span>
+                                  </div>
+                                  <div className="text-[11px] text-[#8E9BB0] pl-9">
+                                    {f?.name} welcomes {ev.playerName}! #{f?.tagline.replace(/\s+/g, '')}
+                                  </div>
+                                </div>
+                              );
+                            }
+
+                            if (ev.eventType === 'unsold') {
+                              return (
+                                <div key={ev.id} className="flex items-center gap-2 text-xs text-[#8E9BB0] px-1">
+                                  <span className="text-rose-400 font-bold">×</span>
+                                  <span className="text-white font-medium">{ev.playerName}</span>
+                                  <span>went UNSOLD</span>
+                                </div>
+                              );
+                            }
+
+                            if (ev.eventType === 'bid' && ev.teamCode) {
+                              return (
+                                <div key={ev.id} className="flex items-center gap-2 text-xs px-1">
+                                  <Gavel className="w-3.5 h-3.5 text-[#F5B82E] shrink-0" />
+                                  <FranchiseBadge teamCode={ev.teamCode} size="xs" />
+                                  <span className="text-sky-300 font-medium">{FRANCHISE_MAP[ev.teamCode]?.city}</span>
+                                  <span className="text-[#8E9BB0]">bid</span>
+                                  <span className="font-mono-tabular font-bold text-[#F5B82E]">
+                                    {formatLakhs(ev.amountLakhs ?? 0)}
+                                  </span>
+                                  <span className="text-[#8E9BB0]">for</span>
+                                  <span className="text-white font-medium truncate">{ev.playerName}</span>
+                                </div>
+                              );
+                            }
+
+                            return (
+                              <div key={ev.id} className="text-[11px] text-[#8E9BB0] px-1 py-0.5">
+                                · {ev.message}
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+
+                      <div className="pt-3 border-t border-white/8 space-y-2">
+                        <div className="flex items-center gap-1.5 overflow-x-auto">
+                          {QUICK_REACTIONS.map((emoji) => (
+                            <button
+                              key={emoji}
+                              type="button"
+                              onClick={() => handleSendChat(emoji, 'reaction')}
+                              className="px-2.5 py-1 rounded-lg bg-[#181F30] border border-white/8 hover:border-white/25 text-sm transition-colors shrink-0"
+                            >
+                              {emoji}
+                            </button>
+                          ))}
+                        </div>
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            handleSendChat(chatInput, 'text');
+                          }}
+                          className="flex items-center gap-2"
+                        >
+                          <input
+                            type="text"
+                            maxLength={240}
+                            value={chatInput}
+                            onChange={(e) => setChatInput(e.target.value)}
+                            placeholder="Send a message to the room..."
+                            className="flex-1 h-10 px-3.5 rounded-xl bg-[#080B11] border border-white/10 text-xs text-white placeholder-[#5B677D] focus:outline-none focus:border-[#F5B82E]"
+                          />
+                          <button
+                            type="submit"
+                            disabled={!chatInput.trim()}
+                            className="h-10 px-3.5 rounded-xl bg-[#F5B82E] text-[#080B11] flex items-center justify-center hover:bg-[#f7c54f] disabled:opacity-40"
+                            aria-label="Send message"
+                          >
+                            <Send className="w-4 h-4" />
+                          </button>
+                        </form>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* TAB 2: SQUADS ACCORDION */}
+                  {activeTab === 'squad' && (
+                    <div className="space-y-2.5 max-h-[400px] sm:max-h-[460px] lg:max-h-[520px] overflow-y-auto pr-1">
+                      {participants.map((team) => {
+                        const isExpanded = Boolean(expandedSquads[team.teamCode]);
+                        const teamPlayers = players.filter(
+                          (p) =>
+                            p.soldToTeam === team.teamCode &&
+                            (p.status === 'sold' || p.status === 'retained')
+                        );
+                        const spent = Math.max(0, room.startingPurseLakhs - team.purseRemainingLakhs);
+                        const grouped: Record<PlayerRole, RoomPlayer[]> = {
+                          WK: teamPlayers.filter((p) => p.role === 'WK'),
+                          BAT: teamPlayers.filter((p) => p.role === 'BAT'),
+                          AR: teamPlayers.filter((p) => p.role === 'AR'),
+                          BOWL: teamPlayers.filter((p) => p.role === 'BOWL'),
+                        };
+
+                        return (
+                          <div
+                            key={team.id}
+                            className="rounded-xl bg-[#0C1019] border border-white/8 overflow-hidden"
+                          >
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedSquads((prev) => ({
+                                  ...prev,
+                                  [team.teamCode]: !prev[team.teamCode],
+                                }))
+                              }
+                              className="w-full px-3.5 sm:px-4 py-3 flex items-center justify-between gap-3 hover:bg-white/[0.02]"
+                            >
+                              <div className="flex items-center gap-3 min-w-0">
+                                <FranchiseBadge teamCode={team.teamCode} size="sm" />
+                                <div className="text-left min-w-0">
+                                  <div className="flex items-center gap-2">
+                                    <span className="text-sm font-semibold text-white truncate">
+                                      {team.displayName}
+                                    </span>
+                                    {team.isHost && (
+                                      <span className="text-[10px] font-bold text-purple-300">HOST</span>
+                                    )}
+                                    {team.uid === user.uid && !team.isBot && (
+                                      <span className="text-[10px] font-bold text-[#F5B82E]">YOU</span>
+                                    )}
+                                    {team.isBot && (
+                                      <span className="text-[10px] font-bold text-sky-300">BOT</span>
+                                    )}
+                                  </div>
+                                  <div className="text-[11px] text-[#8E9BB0] font-mono-tabular">
+                                    {FRANCHISE_MAP[team.teamCode]?.city} · {team.squadCount} players · OS {team.overseasCount}/8
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+                                <span className="font-mono-tabular text-xs font-bold text-emerald-400">
+                                  {formatLakhs(team.purseRemainingLakhs)}
+                                </span>
+                                {isExpanded ? (
+                                  <ChevronUp className="w-4 h-4 text-[#8E9BB0]" />
+                                ) : (
+                                  <ChevronDown className="w-4 h-4 text-[#8E9BB0]" />
+                                )}
+                              </div>
+                            </button>
+
+                            {isExpanded && (
+                              <div className="px-3.5 sm:px-4 pb-4 pt-2 border-t border-white/6 space-y-3">
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono-tabular">
+                                  <div className="flex items-center gap-3">
+                                    <span className="text-[#8E9BB0]">
+                                      OS: <strong className="text-sky-400">{team.overseasCount}/8</strong>
+                                    </span>
+                                    <span className="text-[#8E9BB0]">
+                                      Purse:{' '}
+                                      <strong className="text-emerald-400">
+                                        {formatLakhs(team.purseRemainingLakhs)}
+                                      </strong>
+                                    </span>
+                                  </div>
+                                  <span className="text-[#8E9BB0]">
+                                    Spent: <strong className="text-[#F5B82E]">{formatLakhs(spent)}</strong>
+                                  </span>
+                                </div>
+
+                                {teamPlayers.length === 0 ? (
+                                  <div className="text-xs text-[#8E9BB0] py-2">No players acquired yet.</div>
+                                ) : (
+                                  (['WK', 'BAT', 'AR', 'BOWL'] as PlayerRole[]).map((role) => {
+                                    const list = grouped[role];
+                                    if (list.length === 0) return null;
+                                    return (
+                                      <div key={role} className="space-y-1">
+                                        <div className="text-[10px] font-bold text-emerald-400 tracking-wider uppercase">
+                                          {ROLE_LABELS[role]} ({list.length})
+                                        </div>
+                                        <div className="space-y-1">
+                                          {list.map((pl) => (
+                                            <div
+                                              key={pl.id}
+                                              className="flex items-center justify-between text-xs py-1 border-b border-white/[0.04] last:border-0"
+                                            >
+                                              <div className="flex items-center gap-1.5 min-w-0">
+                                                <span className="text-white font-medium truncate">{pl.name}</span>
+                                                {pl.isOverseas && (
+                                                  <Globe className="w-3 h-3 text-sky-400 shrink-0" />
+                                                )}
+                                                {pl.status === 'retained' && (
+                                                  <span className="text-[10px] text-[#F5B82E]">Retained</span>
+                                                )}
+                                              </div>
+                                              <span className="font-mono-tabular font-semibold text-emerald-400 shrink-0">
+                                                {formatLakhs(pl.soldPriceLakhs ?? pl.basePriceLakhs)}
+                                              </span>
+                                            </div>
+                                          ))}
+                                        </div>
+                                      </div>
+                                    );
+                                  })
+                                )}
+
+                                <div className="grid grid-cols-2 gap-2 pt-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDownloadSquad(team)}
+                                    className="h-9 rounded-lg bg-[#181F30] border border-white/10 text-xs font-medium text-white flex items-center justify-center gap-1.5 hover:border-white/25"
+                                  >
+                                    <Download className="w-3.5 h-3.5" /> Save
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={handleCopyInvite}
+                                    className="h-9 rounded-lg bg-[#181F30] border border-white/10 text-xs font-medium text-sky-400 flex items-center justify-center gap-1.5 hover:border-white/25"
+                                  >
+                                    <Share2 className="w-3.5 h-3.5" /> Share
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* TAB 3: COMMUNITY */}
+                  {activeTab === 'community' && (
+                    <div className="space-y-3 max-h-[400px] sm:max-h-[460px] lg:max-h-[520px] overflow-y-auto">
+                      <div className="flex items-center justify-between text-xs text-[#8E9BB0] pb-1">
+                        <span>Franchise Owners ({participants.length}/10)</span>
+                        <span>{participants.filter((p) => !p.isBot).length} human owners</span>
+                      </div>
+
+                      {participants.map((p) => (
+                        <div
+                          key={p.id}
+                          className="rounded-xl bg-[#0C1019] border border-white/8 px-4 py-3 flex items-center justify-between gap-3"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <FranchiseBadge teamCode={p.teamCode} size="sm" />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span className="text-xs font-semibold text-white truncate">
+                                  {p.displayName}
+                                </span>
+                                {p.isHost && <span className="text-[10px] font-bold text-purple-300">HOST</span>}
+                                {p.isBot && <span className="text-[10px] font-bold text-sky-300">BOT</span>}
+                              </div>
+                              <div className="text-[11px] text-[#8E9BB0] truncate">
+                                {FRANCHISE_MAP[p.teamCode]?.name}
                               </div>
                             </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
+                          </div>
 
-                {/* TAB 3: COMMUNITY */}
-                {activeTab === 'community' && (
-                  <div className="space-y-3 max-h-[460px] overflow-y-auto">
-                    <div className="flex items-center justify-between text-xs text-[#8E9BB0] pb-1">
-                      <span>Franchise Owners ({participants.length}/10)</span>
-                      <span>{participants.filter((p) => !p.isBot).length} human owners</span>
-                    </div>
-
-                    {participants.map((p) => (
-                      <div
-                        key={p.id}
-                        className="rounded-xl bg-[#0C1019] border border-white/8 px-4 py-3 flex items-center justify-between gap-3"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <FranchiseBadge teamCode={p.teamCode} size="sm" />
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <span className="text-xs font-semibold text-white truncate">
-                                {p.displayName}
-                              </span>
-                              {p.isHost && <span className="text-[10px] font-bold text-purple-300">HOST</span>}
-                              {p.isBot && <span className="text-[10px] font-bold text-sky-300">BOT</span>}
+                          <div className="text-right shrink-0">
+                            <div className="text-[11px] font-medium text-emerald-400">
+                              {p.isBot ? 'Auto-Active' : 'Joined'}
                             </div>
+                            <div className="font-mono-tabular text-[11px] text-[#8E9BB0]">
+                              {p.squadCount} players
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* TAB 4: ROOM SETTINGS & RESET */}
+                  {activeTab === 'settings' && (
+                    <div className="space-y-3">
+                      <div className="rounded-xl bg-[#0C1019] border border-white/8 p-4 flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <div className="text-xs font-semibold text-white">Bid Timer</div>
+                          <div className="text-[11px] text-[#8E9BB0]">
+                            {isHost ? 'Time allowed per bid round' : 'Only the host can change this setting'}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 bg-[#181F30] p-1 rounded-lg">
+                          {[5, 8, 10, 15].map((sec) => (
+                            <button
+                              key={sec}
+                              type="button"
+                              disabled={!isHost}
+                              onClick={() => handleUpdateSettings(sec, undefined)}
+                              className={`px-2.5 py-1 rounded text-xs font-mono-tabular font-semibold transition-colors ${
+                                room.bidTimerSeconds === sec
+                                  ? 'bg-[#F5B82E] text-[#080B11]'
+                                  : 'text-[#8E9BB0] hover:text-white disabled:opacity-50'
+                              }`}
+                            >
+                              {sec}s
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl bg-[#0C1019] border border-white/8 p-4 flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <div className="text-xs font-semibold text-white">Playing XI Overseas Limit</div>
+                          <div className="text-[11px] text-[#8E9BB0]">
+                            Max overseas players allowed in final Playing XI (buy cap stays 8)
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 bg-[#181F30] p-1 rounded-lg">
+                          {[1, 2, 3, 4, 5, 6, 7, 8].map((cap) => (
+                            <button
+                              key={cap}
+                              type="button"
+                              disabled={!isHost}
+                              onClick={() => handleUpdateSettings(undefined, cap)}
+                              className={`px-2 py-1 rounded text-xs font-mono-tabular font-semibold transition-colors ${
+                                room.playingXiMaxOs === cap
+                                  ? 'bg-[#F5B82E] text-[#080B11]'
+                                  : 'text-[#8E9BB0] hover:text-white disabled:opacity-50'
+                              }`}
+                            >
+                              {cap}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl bg-[#0C1019] border border-white/8 p-4 flex items-center justify-between">
+                        <div>
+                          <div className="text-xs font-semibold text-white">Auction Mode</div>
+                          <div className="text-[11px] text-[#8E9BB0]">Cannot be changed after room creation</div>
+                        </div>
+                        <span className="text-xs font-semibold text-[#F5B82E]">
+                          {room.mode === 'mega' ? 'Mega Auction' : 'Mini Auction 2027'}
+                        </span>
+                      </div>
+
+                      <div className="rounded-xl bg-[#0C1019] border border-white/8 p-4 flex items-center justify-between">
+                        <div className="text-xs font-semibold text-white">Starting Purse</div>
+                        <span className="font-mono-tabular text-xs font-bold text-emerald-400">
+                          ₹{formatLakhs(room.startingPurseLakhs)}
+                        </span>
+                      </div>
+
+                      {isHost && (
+                        <div className="rounded-xl bg-red-500/5 border border-red-500/25 p-4 flex flex-wrap items-center justify-between gap-3">
+                          <div>
+                            <div className="text-xs font-semibold text-red-200">Reset Auction Room</div>
                             <div className="text-[11px] text-[#8E9BB0]">
-                              {FRANCHISE_MAP[p.teamCode]?.name}
+                              Restores all players, purses, and squads back to start
                             </div>
                           </div>
-                        </div>
-
-                        <div className="text-right shrink-0">
-                          <div className="text-[11px] font-medium text-emerald-400">
-                            {p.isBot ? 'Auto-Active' : 'Joined'}
-                          </div>
-                          <div className="font-mono-tabular text-[11px] text-[#8E9BB0]">
-                            {p.squadCount} players
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {/* TAB 4: ROOM SETTINGS */}
-                {activeTab === 'settings' && (
-                  <div className="space-y-3">
-                    <div className="rounded-xl bg-[#0C1019] border border-white/8 p-4 flex flex-wrap items-center justify-between gap-3">
-                      <div>
-                        <div className="text-xs font-semibold text-white">Bid Timer</div>
-                        <div className="text-[11px] text-[#8E9BB0]">
-                          {isHost ? 'Time allowed per bid round' : 'Only the host can change this setting'}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-1 bg-[#181F30] p-1 rounded-lg">
-                        {[5, 8, 10, 15].map((sec) => (
                           <button
-                            key={sec}
                             type="button"
-                            disabled={!isHost}
-                            onClick={() => handleUpdateSettings(sec, undefined)}
-                            className={`px-2.5 py-1 rounded text-xs font-mono-tabular font-semibold transition-colors ${
-                              room.bidTimerSeconds === sec
-                                ? 'bg-[#F5B82E] text-[#080B11]'
-                                : 'text-[#8E9BB0] hover:text-white disabled:opacity-50'
-                            }`}
+                            onClick={() => setShowResetModal(true)}
+                            className="px-3.5 py-2 rounded-lg bg-red-500/15 border border-red-500/35 text-xs font-semibold text-red-200 hover:bg-red-500/25 flex items-center gap-1.5"
                           >
-                            {sec}s
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            Reset Auction
                           </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="rounded-xl bg-[#0C1019] border border-white/8 p-4 flex flex-wrap items-center justify-between gap-3">
-                      <div>
-                        <div className="text-xs font-semibold text-white">Playing XI Overseas Limit</div>
-                        <div className="text-[11px] text-[#8E9BB0]">
-                          Max overseas players allowed in final Playing XI (buy cap stays 8)
                         </div>
-                      </div>
-                      <div className="flex items-center gap-1 bg-[#181F30] p-1 rounded-lg">
-                        {[1, 2, 3, 4, 5, 6, 7, 8].map((cap) => (
-                          <button
-                            key={cap}
-                            type="button"
-                            disabled={!isHost}
-                            onClick={() => handleUpdateSettings(undefined, cap)}
-                            className={`px-2 py-1 rounded text-xs font-mono-tabular font-semibold transition-colors ${
-                              room.playingXiMaxOs === cap
-                                ? 'bg-[#F5B82E] text-[#080B11]'
-                                : 'text-[#8E9BB0] hover:text-white disabled:opacity-50'
-                            }`}
-                          >
-                            {cap}
-                          </button>
-                        ))}
-                      </div>
+                      )}
                     </div>
+                  )}
 
-                    <div className="rounded-xl bg-[#0C1019] border border-white/8 p-4 flex items-center justify-between">
-                      <div>
-                        <div className="text-xs font-semibold text-white">Auction Mode</div>
-                        <div className="text-[11px] text-[#8E9BB0]">Cannot be changed after room creation</div>
-                      </div>
-                      <span className="text-xs font-semibold text-[#F5B82E]">
-                        {room.mode === 'mega' ? 'Mega Auction' : 'Mini Auction 2027'}
-                      </span>
-                    </div>
-
-                    <div className="rounded-xl bg-[#0C1019] border border-white/8 p-4 flex items-center justify-between">
-                      <div className="text-xs font-semibold text-white">Starting Purse</div>
-                      <span className="font-mono-tabular text-xs font-bold text-emerald-400">
-                        ₹{formatLakhs(room.startingPurseLakhs)}
-                      </span>
-                    </div>
-                  </div>
-                )}
-
-                {/* TAB 5: HOST-ONLY AI SCOUT */}
-                {activeTab === 'ai_scout' && isHost && (
-                  <HostAiScoutPanel
-                    roomId={room.id}
-                    initialUsed={room.hostAiMessagesUsed}
-                    initialLimit={room.hostAiMessageLimit}
-                  />
-                )}
+                  {/* TAB 5: HOST-ONLY AI SCOUT */}
+                  {activeTab === 'ai_scout' && isHost && (
+                    <HostAiScoutPanel
+                      roomId={room.id}
+                      initialUsed={room.hostAiMessagesUsed}
+                      initialLimit={room.hostAiMessageLimit}
+                    />
+                  )}
+                </div>
               </div>
             </div>
           </div>
@@ -1584,8 +1678,8 @@ export function AuctionRoomView({
       />
 
       {showFinishModal && isHost && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-          <div className="w-full max-w-md rounded-2xl bg-[#111622] border border-white/10 p-6 space-y-4 shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm sm:p-4">
+          <div className="w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl bg-[#111622] border border-white/10 p-6 space-y-4 shadow-2xl">
             <h3 className="font-display text-2xl font-bold text-white">Finish Auction &amp; Pick Playing XI?</h3>
             <p className="text-xs text-[#9AA6BA] leading-relaxed">
               Ending the auction now transitions all owners to the Playing XI Builder, where everyone picks their best 11 and triggers AI judging.
@@ -1612,11 +1706,15 @@ export function AuctionRoomView({
 
               <button
                 type="button"
-                disabled={finishing}
+                disabled={finishing || totalSoldPlayers === 0}
                 onClick={() => handleFinishAuction(false)}
-                className="w-full h-11 rounded-xl bg-[#F5B82E] text-[#080B11] font-bold text-xs hover:bg-[#f7c54f] disabled:opacity-50"
+                className="w-full h-11 rounded-xl bg-[#F5B82E] text-[#080B11] font-bold text-xs hover:bg-[#f7c54f] disabled:opacity-45"
               >
-                {finishing ? 'Transitioning...' : 'Finish Auction & Proceed to Playing XI'}
+                {finishing
+                  ? 'Transitioning...'
+                  : totalSoldPlayers === 0
+                    ? 'Buy or Auto-Fill Players First'
+                    : 'Finish Auction & Proceed to Playing XI'}
               </button>
 
               <button
@@ -1626,6 +1724,35 @@ export function AuctionRoomView({
                 className="w-full h-10 rounded-xl bg-[#181F30] text-xs font-medium text-[#8E9BB0] hover:text-white"
               >
                 Keep Bidding
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showResetModal && isHost && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm sm:p-4">
+          <div className="w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl bg-[#111622] border border-white/10 p-6 space-y-4 shadow-2xl">
+            <h3 className="font-display text-2xl font-bold text-white">Reset Entire Auction?</h3>
+            <p className="text-xs text-[#9AA6BA] leading-relaxed">
+              This will clear all sold signings, reset every franchise purse back to ₹{formatLakhs(room.startingPurseLakhs)}, clear Playing XIs, and return the room to the Waiting Lobby.
+            </p>
+            <div className="space-y-2 pt-1">
+              <button
+                type="button"
+                disabled={resetting}
+                onClick={handleResetAuction}
+                className="w-full h-11 rounded-xl bg-red-500 text-white font-bold text-xs hover:bg-red-400 disabled:opacity-50"
+              >
+                {resetting ? 'Resetting Room...' : 'Confirm Full Reset'}
+              </button>
+              <button
+                type="button"
+                disabled={resetting}
+                onClick={() => setShowResetModal(false)}
+                className="w-full h-10 rounded-xl bg-[#181F30] text-xs font-medium text-[#8E9BB0] hover:text-white"
+              >
+                Cancel
               </button>
             </div>
           </div>

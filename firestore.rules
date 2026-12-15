@@ -317,6 +317,15 @@ service cloud.firestore {
               incoming().uid == existing().uid &&
               incoming().diff(existing()).affectedKeys().hasOnly(['playingXi', 'xiConfirmed', 'updatedAt']) &&
               incoming().playingXi.size() <= 11
+            ) ||
+            // Host full auction reset of participant stats & XI
+            (
+              isRoomHost(roomId) &&
+              incoming().uid == existing().uid &&
+              incoming().isBot == existing().isBot &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'purseRemainingLakhs', 'squadCount', 'overseasCount', 'playingXi', 'xiConfirmed', 'updatedAt'
+              ])
             )
           );
 

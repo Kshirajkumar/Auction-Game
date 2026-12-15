@@ -1,23 +1,34 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   CheckCircle2,
   Clock,
   Crown,
+  Edit3,
   Globe,
   Play,
+  RotateCcw,
   Shield,
   Sparkles,
+  Trash2,
   Wand2,
 } from 'lucide-react';
 import { FRANCHISE_MAP, TACTICAL_TAGS } from '../data/iplData';
 import { auth } from '../firebase';
-import { formatLakhs, submitPlayingXi, updateRoomSettings } from '../lib/auctionActions';
+import {
+  formatLakhs,
+  resetAuctionRoom,
+  submitPlayingXi,
+  unlockPlayingXi,
+  updateRoomSettings,
+} from '../lib/auctionActions';
 import { buildOptimalPlayingXI } from '../lib/botStrategy';
 import { soundEngine } from '../lib/sound';
 import {
   AuctionRoom,
+  PlayerRole,
   PlayingXIEntry,
   RoomParticipant,
   RoomPlayer,
@@ -41,9 +52,12 @@ export function PlayingXIBuilder({
   isHost,
 }: PlayingXIBuilderProps) {
   const [xiEntries, setXiEntries] = useState<PlayingXIEntry[]>([]);
+  const [roleFilter, setRoleFilter] = useState<'ALL' | PlayerRole>('ALL');
   const [submitting, setSubmitting] = useState(false);
+  const [unlocking, setUnlocking] = useState(false);
   const [evaluating, setEvaluating] = useState(false);
   const [updatingOs, setUpdatingOs] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const myPlayers = useMemo(() => {
@@ -56,6 +70,11 @@ export function PlayingXIBuilder({
       )
       .sort((a, b) => (b.stats?.rating ?? 75) - (a.stats?.rating ?? 75));
   }, [players, myParticipant]);
+
+  const filteredMyPlayers = useMemo(
+    () => (roleFilter === 'ALL' ? myPlayers : myPlayers.filter((p) => p.role === roleFilter)),
+    [myPlayers, roleFilter]
+  );
 
   const playerMap = useMemo(() => new Map(players.map((p) => [p.playerKey, p])), [players]);
 
@@ -96,6 +115,10 @@ export function PlayingXIBuilder({
   const activeTeams = participants.filter((p) => p.squadCount > 0);
   const allConfirmed = activeTeams.length > 0 && activeTeams.every((p) => p.xiConfirmed);
   const targetXiCount = Math.min(11, myPlayers.length);
+
+  const domesticCount = myPlayers.filter((p) => !p.isOverseas).length;
+  const maxSelectableWithOsCap = domesticCount + room.playingXiMaxOs;
+  const osCapTooTight = myPlayers.length > 0 && maxSelectableWithOsCap < targetXiCount;
 
   const selectedIds = new Set(xiEntries.map((e) => e.playerId));
   const selectedOsCount = xiEntries.filter((e) => playerMap.get(e.playerId)?.isOverseas).length;
@@ -234,6 +257,32 @@ export function PlayingXIBuilder({
     }
   };
 
+  const handleUnlockXI = async () => {
+    if (!myParticipant || !myParticipant.xiConfirmed) return;
+    setUnlocking(true);
+    setErrorMsg(null);
+    try {
+      await unlockPlayingXi(room, myParticipant.teamCode);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to unlock Playing XI');
+    } finally {
+      setUnlocking(false);
+    }
+  };
+
+  const handleResetToLobby = async () => {
+    if (!isHost || resetting) return;
+    setResetting(true);
+    setErrorMsg(null);
+    try {
+      await resetAuctionRoom(room, participants, players);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to reset auction room');
+    } finally {
+      setResetting(false);
+    }
+  };
+
   const handleStartAIEvaluation = async () => {
     if (!isHost || !allConfirmed) return;
     setEvaluating(true);
@@ -261,11 +310,11 @@ export function PlayingXIBuilder({
   };
 
   return (
-    <div className="space-y-6">
-      <div className="rounded-2xl bg-[#111622] border border-white/10 p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+    <div className="space-y-4 sm:space-y-6">
+      <div className="rounded-2xl bg-[#111622] border border-white/10 p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 sm:gap-5">
         <div>
           <div className="flex items-center gap-2 text-xs text-[#F5B82E] font-semibold">
-            <Shield className="w-4 h-4" />
+            <Shield className="w-4 h-4 shrink-0" />
             <span>Playing XI Selection Phase</span>
           </div>
           <h2 className="font-display text-2xl sm:text-3xl font-bold text-white mt-1">
@@ -277,10 +326,10 @@ export function PlayingXIBuilder({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2.5 sm:gap-3">
           {isHost ? (
             <>
-              <div className="rounded-xl bg-[#0C1019] border border-white/10 px-3 py-2 flex items-center gap-2">
+              <div className="rounded-xl bg-[#0C1019] border border-white/10 px-3 py-2 flex flex-wrap items-center justify-between sm:justify-start gap-2">
                 <span className="text-[11px] text-[#8E9BB0] whitespace-nowrap">Max OS in XI:</span>
                 <div className="flex items-center gap-1">
                   {[1, 2, 3, 4, 5, 6, 7, 8].map((cap) => (
@@ -301,19 +350,32 @@ export function PlayingXIBuilder({
                 </div>
               </div>
 
-              <button
-                type="button"
-                disabled={!allConfirmed || evaluating}
-                onClick={handleStartAIEvaluation}
-                className="h-11 px-5 rounded-xl bg-emerald-500 text-[#080B11] font-bold text-xs flex items-center gap-2 hover:bg-emerald-400 disabled:opacity-40 transition-all whitespace-nowrap"
-              >
-                <Sparkles className="w-4 h-4" />
-                {evaluating
-                  ? 'AI Judging Squads...'
-                  : allConfirmed
-                    ? 'Start AI Evaluation & Rank Teams'
-                    : 'Waiting for All Owners...'}
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!allConfirmed || evaluating}
+                  onClick={handleStartAIEvaluation}
+                  className="flex-1 sm:flex-initial h-11 px-4 sm:px-5 rounded-xl bg-emerald-500 text-[#080B11] font-bold text-xs flex items-center justify-center gap-2 hover:bg-emerald-400 disabled:opacity-40 transition-all whitespace-nowrap"
+                >
+                  <Sparkles className="w-4 h-4 shrink-0" />
+                  {evaluating
+                    ? 'AI Judging...'
+                    : allConfirmed
+                      ? 'Start AI Evaluation'
+                      : 'Waiting for Owners...'}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={resetting}
+                  onClick={handleResetToLobby}
+                  className="h-11 px-3 rounded-xl bg-[#181F30] border border-white/10 text-xs font-medium text-[#9AA6BA] hover:text-white flex items-center gap-1.5 whitespace-nowrap disabled:opacity-40"
+                  title="Reset auction back to lobby"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Reset</span>
+                </button>
+              </div>
             </>
           ) : (
             <div className="rounded-xl bg-[#181F30] border border-white/10 px-4 py-2.5 text-xs text-[#9AA6BA]">
@@ -325,28 +387,48 @@ export function PlayingXIBuilder({
         </div>
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-5 lg:grid-cols-10 gap-2">
-        {activeTeams.map((team) => (
-          <div
-            key={team.id}
-            className={`rounded-xl px-3 py-2.5 border flex items-center justify-between gap-2 ${
-              team.xiConfirmed
-                ? 'bg-emerald-500/10 border-emerald-500/35'
-                : 'bg-[#111622] border-white/8'
-            }`}
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <FranchiseBadge teamCode={team.teamCode} size="xs" />
-              <span className="text-xs font-semibold text-white truncate">{team.teamCode}</span>
+      {activeTeams.length === 0 ? (
+        <div className="rounded-2xl bg-[#111622] border border-amber-500/30 p-6 text-center space-y-3">
+          <AlertTriangle className="w-6 h-6 text-amber-400 mx-auto" />
+          <div className="text-sm font-semibold text-white">No Players Bought Yet</div>
+          <p className="text-xs text-[#8E9BB0] max-w-md mx-auto">
+            No franchise owns any players in this room. Ask the host to reset the auction back to the lobby to begin bidding.
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 sm:grid-cols-5 lg:grid-cols-10 gap-2">
+          {activeTeams.map((team) => (
+            <div
+              key={team.id}
+              className={`rounded-xl px-3 py-2 border flex items-center justify-between gap-2 ${
+                team.xiConfirmed
+                  ? 'bg-emerald-500/10 border-emerald-500/35'
+                  : 'bg-[#111622] border-white/8'
+              }`}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <FranchiseBadge teamCode={team.teamCode} size="xs" />
+                <span className="text-xs font-semibold text-white truncate">{team.teamCode}</span>
+              </div>
+              {team.xiConfirmed ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              ) : (
+                <Clock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              )}
             </div>
-            {team.xiConfirmed ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-            ) : (
-              <Clock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-            )}
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      )}
+
+      {osCapTooTight && (
+        <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 px-4 py-3 text-xs text-amber-200 flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+          <span>
+            You only have {domesticCount} domestic players, so a {room.playingXiMaxOs}-OS limit allows at most{' '}
+            {maxSelectableWithOsCap} players. {isHost ? 'Raise Max OS in XI above to field a full 11.' : 'Ask the host to raise Max OS in XI.'}
+          </span>
+        </div>
+      )}
 
       {errorMsg && (
         <div className="rounded-xl bg-red-500/10 border border-red-500/30 px-4 py-3 text-xs text-red-200">
@@ -363,33 +445,66 @@ export function PlayingXIBuilder({
           Your franchise did not buy any players in the auction.
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start">
+          {/* Left: Bought Squad Pool */}
           <div className="lg:col-span-5 rounded-2xl bg-[#111622] border border-white/10 overflow-hidden">
-            <div className="px-5 py-4 border-b border-white/8 flex items-center justify-between">
-              <div>
-                <h3 className="text-sm font-semibold text-white">
-                  Your Bought Squad ({myPlayers.length})
-                </h3>
-                <p className="text-[11px] text-[#8E9BB0]">
-                  Tap players to add/remove from your Playing XI
-                </p>
+            <div className="px-4 sm:px-5 py-3.5 border-b border-white/8 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-white">
+                    Your Bought Squad ({myPlayers.length})
+                  </h3>
+                  <p className="text-[11px] text-[#8E9BB0]">
+                    Tap players to add/remove from Playing XI
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={myParticipant.xiConfirmed || xiEntries.length === 0}
+                    onClick={() => {
+                      setErrorMsg(null);
+                      setXiEntries([]);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#181F30] border border-white/10 text-xs font-medium text-[#9AA6BA] hover:text-white disabled:opacity-40 whitespace-nowrap"
+                    title="Clear XI draft"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Clear</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={myParticipant.xiConfirmed}
+                    onClick={() => {
+                      setErrorMsg(null);
+                      setXiEntries(buildOptimalPlayingXI(myPlayers, room.playingXiMaxOs));
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#181F30] border border-white/10 text-xs font-medium text-[#F5B82E] hover:border-[#F5B82E]/40 disabled:opacity-40 whitespace-nowrap"
+                  >
+                    <Wand2 className="w-3.5 h-3.5" />
+                    Auto-Pick
+                  </button>
+                </div>
               </div>
-              <button
-                type="button"
-                disabled={myParticipant.xiConfirmed}
-                onClick={() => {
-                  setErrorMsg(null);
-                  setXiEntries(buildOptimalPlayingXI(myPlayers, room.playingXiMaxOs));
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#181F30] border border-white/10 text-xs font-medium text-[#F5B82E] hover:border-[#F5B82E]/40 disabled:opacity-40 whitespace-nowrap"
-              >
-                <Wand2 className="w-3.5 h-3.5" />
-                Auto-Pick
-              </button>
+
+              <div className="flex items-center gap-1 bg-[#0C1019] p-1 rounded-xl">
+                {(['ALL', 'WK', 'BAT', 'AR', 'BOWL'] as const).map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    onClick={() => setRoleFilter(r)}
+                    className={`flex-1 py-1.5 rounded-lg text-[11px] font-semibold transition-colors ${
+                      roleFilter === r ? 'bg-[#F5B82E] text-[#080B11]' : 'text-[#8E9BB0] hover:text-white'
+                    }`}
+                  >
+                    {r}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            <div className="max-h-[560px] overflow-y-auto divide-y divide-white/6">
-              {myPlayers.map((pl) => {
+            <div className="max-h-[380px] lg:max-h-[560px] overflow-y-auto divide-y divide-white/6">
+              {filteredMyPlayers.map((pl) => {
                 const isSelected = selectedIds.has(pl.playerKey);
                 const osBlocked =
                   !isSelected && pl.isOverseas && selectedOsCount >= room.playingXiMaxOs;
@@ -449,12 +564,13 @@ export function PlayingXIBuilder({
             </div>
           </div>
 
+          {/* Right: Active Playing XI Order */}
           <div className="lg:col-span-7 rounded-2xl bg-[#111622] border border-white/10 overflow-hidden">
-            <div className="px-5 py-4 border-b border-white/8 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
+            <div className="px-4 sm:px-5 py-4 border-b border-white/8 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
                 <FranchiseBadge teamCode={myParticipant.teamCode} size="sm" />
-                <div>
-                  <h3 className="text-sm font-semibold text-white">
+                <div className="min-w-0">
+                  <h3 className="text-sm font-semibold text-white truncate">
                     {FRANCHISE_MAP[myParticipant.teamCode].name} — Playing XI
                   </h3>
                   <div className="text-[11px] text-[#8E9BB0] flex items-center gap-2 font-mono-tabular">
@@ -470,16 +586,27 @@ export function PlayingXIBuilder({
               </div>
 
               {myParticipant.xiConfirmed ? (
-                <div className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-xs font-semibold text-emerald-300">
-                  <CheckCircle2 className="w-4 h-4" />
-                  Confirmed &amp; Locked
+                <div className="flex items-center gap-2">
+                  <div className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-xs font-semibold text-emerald-300">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>Confirmed</span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={unlocking}
+                    onClick={handleUnlockXI}
+                    className="h-9 px-3 rounded-xl bg-[#181F30] border border-white/10 text-xs font-medium text-white hover:border-[#F5B82E]/40 flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    <span>{unlocking ? 'Unlocking...' : 'Edit XI'}</span>
+                  </button>
                 </div>
               ) : (
                 <button
                   type="button"
                   disabled={submitting || xiEntries.length !== targetXiCount || !hasCaptain}
                   onClick={handleConfirmXI}
-                  className="h-10 px-4 rounded-xl bg-[#F5B82E] text-[#080B11] text-xs font-bold flex items-center gap-2 hover:bg-[#f7c54f] disabled:opacity-40 transition-colors whitespace-nowrap"
+                  className="w-full sm:w-auto h-10 px-4 rounded-xl bg-[#F5B82E] text-[#080B11] text-xs font-bold flex items-center justify-center gap-2 hover:bg-[#f7c54f] disabled:opacity-40 transition-colors whitespace-nowrap"
                 >
                   <Play className="w-3.5 h-3.5 fill-current" />
                   {submitting ? 'Confirming...' : 'Confirm Playing XI'}
@@ -490,7 +617,7 @@ export function PlayingXIBuilder({
             <div className="divide-y divide-white/6">
               {xiEntries.length === 0 ? (
                 <div className="py-12 text-center text-xs text-[#8E9BB0]">
-                  Select players from your bought squad on the left to construct your Playing XI.
+                  Select players from your bought squad to construct your Playing XI.
                 </div>
               ) : (
                 xiEntries.map((entry, idx) => {
@@ -499,7 +626,7 @@ export function PlayingXIBuilder({
                   return (
                     <div
                       key={entry.playerId}
-                      className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3"
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <span className="w-6 h-6 rounded-md bg-[#181F30] border border-white/10 font-mono-tabular text-xs font-bold text-[#F5B82E] flex items-center justify-center shrink-0">
@@ -510,29 +637,29 @@ export function PlayingXIBuilder({
                             <span className="text-sm font-semibold text-white truncate">{pl.name}</span>
                             {pl.isOverseas && <Globe className="w-3.5 h-3.5 text-sky-400 shrink-0" />}
                             {entry.isCaptain && (
-                              <span className="text-[10px] font-bold text-[#F5B82E] flex items-center gap-0.5">
+                              <span className="text-[10px] font-bold text-[#F5B82E] flex items-center gap-0.5 shrink-0">
                                 <Crown className="w-3 h-3" />C
                               </span>
                             )}
                             {entry.isViceCaptain && (
-                              <span className="text-[10px] font-bold text-sky-400">VC</span>
+                              <span className="text-[10px] font-bold text-sky-400 shrink-0">VC</span>
                             )}
                             {entry.isWicketKeeper && (
-                              <span className="text-[10px] font-bold text-emerald-400">WK</span>
+                              <span className="text-[10px] font-bold text-emerald-400 shrink-0">WK</span>
                             )}
                           </div>
-                          <div className="text-[11px] text-[#8E9BB0]">
+                          <div className="text-[11px] text-[#8E9BB0] truncate">
                             {pl.role} · {pl.stats?.specialty ?? pl.country}
                           </div>
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0 pl-9 sm:pl-0">
                         <button
                           type="button"
                           disabled={myParticipant.xiConfirmed}
                           onClick={() => setRoleBadge(pl.playerKey, 'C')}
-                          className={`px-2 py-1 rounded text-[11px] font-bold transition-colors ${
+                          className={`min-w-[28px] h-7 px-2 rounded text-[11px] font-bold transition-colors ${
                             entry.isCaptain
                               ? 'bg-[#F5B82E] text-[#080B11]'
                               : 'bg-[#181F30] text-[#8E9BB0] hover:text-white'
@@ -545,7 +672,7 @@ export function PlayingXIBuilder({
                           type="button"
                           disabled={myParticipant.xiConfirmed}
                           onClick={() => setRoleBadge(pl.playerKey, 'VC')}
-                          className={`px-2 py-1 rounded text-[11px] font-bold transition-colors ${
+                          className={`min-w-[28px] h-7 px-2 rounded text-[11px] font-bold transition-colors ${
                             entry.isViceCaptain
                               ? 'bg-sky-400 text-[#080B11]'
                               : 'bg-[#181F30] text-[#8E9BB0] hover:text-white'
@@ -558,7 +685,7 @@ export function PlayingXIBuilder({
                           type="button"
                           disabled={myParticipant.xiConfirmed}
                           onClick={() => setRoleBadge(pl.playerKey, 'WK')}
-                          className={`px-2 py-1 rounded text-[11px] font-bold transition-colors ${
+                          className={`min-w-[28px] h-7 px-2 rounded text-[11px] font-bold transition-colors ${
                             entry.isWicketKeeper
                               ? 'bg-emerald-400 text-[#080B11]'
                               : 'bg-[#181F30] text-[#8E9BB0] hover:text-white'
@@ -582,7 +709,7 @@ export function PlayingXIBuilder({
                         </select>
 
                         {!myParticipant.xiConfirmed && (
-                          <div className="flex items-center gap-0.5 ml-1">
+                          <div className="flex items-center gap-1 ml-0.5">
                             <button
                               type="button"
                               disabled={idx === 0}

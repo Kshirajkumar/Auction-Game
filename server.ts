@@ -227,20 +227,6 @@ async function createServer() {
       const hostUid = String(room.hostUid);
       const nextUsed = used + 1;
 
-      // Consume +1 quota atomically in Firestore BEFORE calling Gemini (enforced by Action 5 in firestore.rules)
-      await fsCommitWrites(cfg, bearer, [
-        {
-          update: {
-            name: docFullName(cfg, `rooms/${roomId}`),
-            fields: {
-              hostAiMessagesUsed: { integerValue: String(nextUsed) },
-            },
-          },
-          updateMask: { fieldPaths: ['hostAiMessagesUsed', 'updatedAt'] },
-          updateTransforms: [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }],
-        },
-      ]);
-
       const hostTeam = participants.find((p) => p.uid === hostUid);
       const currentLot = room.currentLotSnapshot as Record<string, unknown> | null;
       const upcomingTop = players
@@ -296,6 +282,16 @@ async function createServer() {
 
       const nowId = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       await fsCommitWrites(cfg, bearer, [
+        {
+          update: {
+            name: docFullName(cfg, `rooms/${roomId}`),
+            fields: {
+              hostAiMessagesUsed: { integerValue: String(nextUsed) },
+            },
+          },
+          updateMask: { fieldPaths: ['hostAiMessagesUsed', 'updatedAt'] },
+          updateTransforms: [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }],
+        },
         {
           update: {
             name: docFullName(cfg, `rooms/${roomId}/hostAiMessages/u_${nowId}`),
@@ -469,7 +465,14 @@ async function createServer() {
         },
       });
 
-      const evaluation = JSON.parse((response.text ?? '{}').trim());
+      const rawJson = (response.text ?? '{}')
+        .trim()
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '');
+      const evaluation = JSON.parse(rawJson);
+      if (!evaluation || !Array.isArray(evaluation.rankings) || evaluation.rankings.length === 0) {
+        throw new Error('AI returned an incomplete evaluation. Please retry.');
+      }
 
       await fsCommitWrites(cfg, bearer, [
         {
