@@ -11,7 +11,7 @@ import {
   Sparkles,
   Trophy,
 } from 'lucide-react';
-import { FRANCHISE_MAP } from '../data/iplData';
+import { FRANCHISE_MAP, getSeatInfo } from '../data/iplData';
 import { createRematchRoom, saveRoomRef } from '../lib/auctionActions';
 import { AuctionRoom, RoomParticipant, RoomPlayer, TeamCode } from '../types/auction';
 import { FranchiseBadge } from './FranchiseBadge';
@@ -133,11 +133,15 @@ export function AIEvaluationBoard({
 
           <div className="rounded-2xl bg-[#181F30] border border-[#F5B82E]/35 p-4 sm:p-5 w-full lg:w-auto lg:min-w-[270px] shrink-0">
             <div className="flex items-center gap-3">
-              {FRANCHISE_MAP[champTeamCode] && <FranchiseBadge teamCode={champTeamCode} size="lg" />}
+              {FRANCHISE_MAP[champTeamCode] && (
+                <FranchiseBadge teamCode={champTeamCode} mode={room.mode} size="lg" />
+              )}
               <div className="min-w-0">
                 <div className="text-xs font-semibold text-[#F5B82E]">#1 Champion</div>
                 <div className="font-display text-xl sm:text-2xl font-bold text-white truncate">
-                  {FRANCHISE_MAP[champTeamCode]?.name ?? champion.teamCode}
+                  {FRANCHISE_MAP[champTeamCode]
+                    ? getSeatInfo(champTeamCode, room.mode).label
+                    : champion.teamCode}
                 </div>
                 <div className="text-xs text-[#8E9BB0] truncate">Owner: {champion.ownerName}</div>
               </div>
@@ -151,7 +155,7 @@ export function AIEvaluationBoard({
               </div>
               <div className="text-right min-w-0">
                 <div className="text-[11px] text-[#8E9BB0]">{isMovies ? 'Blockbuster Pick' : 'MVP Pick'}</div>
-                <div className="text-xs font-semibold text-white truncate">{champion.mvpPlayer}</div>
+                <div className="text-xs font-semibold text-white break-words">{champion.mvpPlayer}</div>
               </div>
             </div>
           </div>
@@ -197,12 +201,14 @@ export function AIEvaluationBoard({
                       #{entry.rank}
                     </div>
 
-                    {FRANCHISE_MAP[tCode] && <FranchiseBadge teamCode={tCode} size="md" />}
+                    {FRANCHISE_MAP[tCode] && <FranchiseBadge teamCode={tCode} mode={room.mode} size="md" />}
 
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                         <h3 className="text-sm sm:text-base font-bold text-white truncate">
-                          {FRANCHISE_MAP[tCode]?.name ?? entry.teamCode}
+                          {FRANCHISE_MAP[tCode]
+                            ? getSeatInfo(tCode, room.mode).label
+                            : entry.teamCode}
                         </h3>
                         <span className="text-xs text-[#F5B82E] font-medium">{entry.verdictTitle}</span>
                       </div>
@@ -297,10 +303,10 @@ export function AIEvaluationBoard({
                           className="rounded-xl bg-[#111622] border border-white/8 px-3 py-2 flex items-center justify-between gap-2"
                         >
                           <div className="flex items-center gap-2 min-w-0">
-                            <span className="font-mono-tabular text-[11px] text-[#F5B82E] font-bold">
+                            <span className="font-mono-tabular text-[11px] text-[#F5B82E] font-bold shrink-0">
                               #{item.battingOrder}
                             </span>
-                            <span className="text-xs font-semibold text-white truncate">{pl.name}</span>
+                            <span className="text-xs font-semibold text-white break-words leading-snug">{pl.name}</span>
                             {pl.isOverseas && <Globe className="w-3 h-3 text-sky-400 shrink-0" />}
                             {item.isCaptain && <Crown className="w-3 h-3 text-[#F5B82E] shrink-0" />}
                           </div>

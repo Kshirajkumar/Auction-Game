@@ -194,6 +194,7 @@ export async function createAuctionRoom(params: {
   bidTimerSeconds: number;
   playingXiMaxOs: number;
   fillBots: boolean;
+  randomOrder?: boolean;
   hostName: string;
   hostTeamCode: TeamCode;
 }): Promise<{ code: string; teamCode: TeamCode; playerUid: string }> {
@@ -216,6 +217,8 @@ export async function createAuctionRoom(params: {
       startingPurseLakhs,
       fillBots: params.fillBots,
       playingXiMaxOs: Math.max(1, Math.min(8, params.playingXiMaxOs)),
+      randomOrder: params.randomOrder ?? true,
+      nextLotId: null,
       hostUid: uid,
       hostName: cleanName,
       hostAiMessagesUsed: 0,
@@ -348,6 +351,7 @@ export async function joinAuctionRoom(params: {
   roomCode: string;
   displayName: string;
   teamCode: TeamCode;
+  autoAssignSeat?: boolean;
 }): Promise<{ code: string; teamCode: TeamCode; playerUid: string; mode: RoomMode }> {
   const uid = getPlayerUid();
 
@@ -359,26 +363,33 @@ export async function joinAuctionRoom(params: {
   const existingPartsSnap = await getDocs(
     query(collection(db, 'rooms', code, 'participants'), limit(12))
   );
-  const myExisting = existingPartsSnap.docs
-    .map((d) => d.data() as RoomParticipant)
-    .find((p) => p.uid === uid && !p.isBot);
+  const existingParts = existingPartsSnap.docs.map((d) => d.data() as RoomParticipant);
+  const myExisting = existingParts.find((p) => p.uid === uid && !p.isBot);
 
-  if (myExisting) {
-    return { code, teamCode: myExisting.teamCode, playerUid: uid, mode: 'mega' };
+  let targetTeam: TeamCode = params.teamCode;
+  if (!myExisting && params.autoAssignSeat) {
+    const firstAvailable = FRANCHISES.find((f) => {
+      const holder = existingParts.find((p) => p.teamCode === f.code);
+      return !holder || holder.isBot;
+    });
+    if (firstAvailable) {
+      targetTeam = firstAvailable.code;
+    }
   }
 
   // Fetch retained stats if mini auction
   const playersSnap = await getDocs(
-    query(collection(db, 'rooms', code, 'players'), limit(400))
+    query(collection(db, 'rooms', code, 'players'), limit(500))
   );
   const retainedForTeam = playersSnap.docs
     .map((d) => d.data() as RoomPlayer)
-    .filter((p) => p.status === 'retained' && p.soldToTeam === params.teamCode);
+    .filter((p) => p.status === 'retained' && p.soldToTeam === targetTeam);
 
   const spent = retainedForTeam.reduce((acc, p) => acc + (p.soldPriceLakhs ?? 0), 0);
   const osCount = retainedForTeam.filter((p) => p.isOverseas).length;
 
   let joinedMode: RoomMode = 'mega';
+  let finalTeam: TeamCode = myExisting ? myExisting.teamCode : targetTeam;
   try {
     await runTransaction(db, async (tx) => {
       const roomSnap = await tx.get(roomRef);
@@ -386,17 +397,22 @@ export async function joinAuctionRoom(params: {
       const room = roomSnap.data() as AuctionRoom;
       joinedMode = room.mode;
 
+      if (myExisting) {
+        finalTeam = myExisting.teamCode;
+        return;
+      }
+
       if (!['waiting', 'live', 'paused'].includes(room.status)) {
         throw new Error('Auction has already moved past bidding.');
       }
 
-      const partRef = doc(db, 'rooms', code, 'participants', params.teamCode);
+      const partRef = doc(db, 'rooms', code, 'participants', targetTeam);
       const partSnap = await tx.get(partRef);
 
       if (partSnap.exists()) {
         const existingPart = partSnap.data() as RoomParticipant;
         if (!existingPart.isBot && existingPart.uid !== uid) {
-          throw new Error(`Team ${params.teamCode} is already claimed by ${existingPart.displayName}`);
+          throw new Error(`Seat ${targetTeam} is already claimed by ${existingPart.displayName}`);
         }
         // Human replaces practice bot
         tx.update(partRef, {
@@ -410,7 +426,7 @@ export async function joinAuctionRoom(params: {
           roomId: code,
           uid,
           displayName: cleanName,
-          teamCode: params.teamCode,
+          teamCode: targetTeam,
           isHost: false,
           isBot: false,
           purseRemainingLakhs: Math.max(0, room.startingPurseLakhs - spent),
@@ -435,11 +451,11 @@ export async function joinAuctionRoom(params: {
         roomId: code,
         eventType: 'system',
         uid,
-        teamCode: params.teamCode,
+        teamCode: targetTeam,
         actorName: cleanName,
         playerName: null,
         amountLakhs: null,
-        message: `${cleanName} joined as ${params.teamCode}`,
+        message: `${cleanName} joined the room`,
         createdAt: serverTimestamp(),
       });
     });
@@ -450,7 +466,7 @@ export async function joinAuctionRoom(params: {
     handleFirestoreError(err, OperationType.WRITE, `rooms/${code}`);
   }
 
-  return { code, teamCode: params.teamCode, playerUid: uid, mode: joinedMode };
+  return { code, teamCode: finalTeam, playerUid: uid, mode: joinedMode };
 }
 
 export async function syncRoomBots(
@@ -511,13 +527,13 @@ export async function startAuctionRoom(roomId: string): Promise<void> {
   const uid = getPlayerUid();
 
   const playersSnap = await getDocs(
-    query(collection(db, 'rooms', roomId, 'players'), limit(400))
+    query(collection(db, 'rooms', roomId, 'players'), limit(500))
   );
 
-  const firstPlayer = playersSnap.docs
+  const upcomingPool = playersSnap.docs
     .map((d) => d.data() as RoomPlayer)
     .filter((p) => p.status === 'upcoming')
-    .sort((a, b) => a.sortOrder - b.sortOrder)[0];
+    .sort((a, b) => a.sortOrder - b.sortOrder);
 
   try {
     await runTransaction(db, async (tx) => {
@@ -527,9 +543,22 @@ export async function startAuctionRoom(roomId: string): Promise<void> {
       const room = roomSnap.data() as AuctionRoom;
       if (room.hostUid !== uid || room.status !== 'waiting') return;
 
+      const queuedPick = room.nextLotId
+        ? upcomingPool.find((p) => p.playerKey === room.nextLotId)
+        : undefined;
+      const useRandom = room.randomOrder !== false;
+      const firstPlayer =
+        queuedPick ??
+        (upcomingPool.length > 0
+          ? useRandom
+            ? upcomingPool[Math.floor(Math.random() * upcomingPool.length)]
+            : upcomingPool[0]
+          : undefined);
+
       if (!firstPlayer) {
         tx.update(roomRef, {
           status: 'xi_selection',
+          nextLotId: null,
           updatedAt: serverTimestamp(),
         });
         return;
@@ -541,6 +570,7 @@ export async function startAuctionRoom(roomId: string): Promise<void> {
 
       tx.update(roomRef, {
         status: 'live',
+        nextLotId: null,
         currentLotId: firstPlayer.playerKey,
         currentLotSnapshot: {
           id: firstPlayer.playerKey,
@@ -663,9 +693,9 @@ export async function resolveCurrentLot(
 ): Promise<void> {
   const uid = getPlayerUid();
 
-  const nextUpcoming = [...allPlayers]
+  const remainingUpcoming = [...allPlayers]
     .filter((p) => p.status === 'upcoming' && p.playerKey !== expectedLotId)
-    .sort((a, b) => a.sortOrder - b.sortOrder)[0];
+    .sort((a, b) => a.sortOrder - b.sortOrder);
 
   try {
     await runTransaction(db, async (tx) => {
@@ -684,6 +714,18 @@ export async function resolveCurrentLot(
       if (!forceSkip && room.lotEndsAtMs && Date.now() < room.lotEndsAtMs - 150) {
         return;
       }
+
+      const queuedPick = room.nextLotId
+        ? remainingUpcoming.find((p) => p.playerKey === room.nextLotId)
+        : undefined;
+      const useRandom = room.randomOrder !== false;
+      const nextUpcoming =
+        queuedPick ??
+        (remainingUpcoming.length > 0
+          ? useRandom
+            ? remainingUpcoming[Math.floor(Math.random() * remainingUpcoming.length)]
+            : remainingUpcoming[0]
+          : undefined);
 
       const lot = room.currentLotSnapshot;
       const lotRef = doc(db, 'rooms', roomId, 'players', lot.playerKey);
@@ -760,6 +802,7 @@ export async function resolveCurrentLot(
         });
 
         tx.update(roomRef, {
+          nextLotId: null,
           currentLotId: nextUpcoming.playerKey,
           currentLotSnapshot: {
             id: nextUpcoming.playerKey,
@@ -782,6 +825,7 @@ export async function resolveCurrentLot(
       } else {
         tx.update(roomRef, {
           status: 'xi_selection',
+          nextLotId: null,
           currentLotId: null,
           currentLotSnapshot: null,
           currentBidLakhs: 0,
@@ -806,6 +850,7 @@ export async function updateRoomSettings(
   opts: {
     bidTimerSeconds?: number;
     playingXiMaxOs?: number;
+    randomOrder?: boolean;
     status?: RoomStatus;
   }
 ): Promise<void> {
@@ -823,6 +868,9 @@ export async function updateRoomSettings(
   if (typeof opts.playingXiMaxOs === 'number') {
     patch.playingXiMaxOs = Math.max(1, Math.min(8, opts.playingXiMaxOs));
   }
+  if (typeof opts.randomOrder === 'boolean') {
+    patch.randomOrder = opts.randomOrder;
+  }
   if (opts.status) {
     patch.status = opts.status;
     if (opts.status === 'live' && room.status === 'paused') {
@@ -831,6 +879,22 @@ export async function updateRoomSettings(
   }
 
   batch.update(doc(db, 'rooms', room.id), patch);
+
+  if (typeof opts.randomOrder === 'boolean' && opts.randomOrder !== (room.randomOrder ?? true)) {
+    batch.set(doc(db, 'rooms', room.id, 'events', makeEventId('rand')), {
+      roomId: room.id,
+      eventType: 'system',
+      uid,
+      teamCode: null,
+      actorName: room.hostName,
+      playerName: null,
+      amountLakhs: null,
+      message: opts.randomOrder
+        ? 'Host turned Random Shuffle Mode ON — upcoming lots shuffle after every sale.'
+        : 'Host turned Random Shuffle Mode OFF — lots follow catalog order.',
+      createdAt: serverTimestamp(),
+    });
+  }
 
   if (typeof opts.playingXiMaxOs === 'number' && opts.playingXiMaxOs !== room.playingXiMaxOs) {
     for (const p of participants) {
@@ -849,10 +913,52 @@ export async function updateRoomSettings(
       actorName: room.hostName,
       playerName: null,
       amountLakhs: null,
-      message: `Host updated Playing XI Overseas limit to ${opts.playingXiMaxOs} OS players.`,
+      message:
+        room.mode === 'movies'
+          ? `Host updated Best 11 Intl/Marvel limit to ${opts.playingXiMaxOs}.`
+          : `Host updated Playing XI Overseas limit to ${opts.playingXiMaxOs} OS players.`,
       createdAt: serverTimestamp(),
     });
   }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `rooms/${room.id}`);
+  }
+}
+
+export async function setHostNextLot(
+  room: AuctionRoom,
+  player: RoomPlayer | null
+): Promise<void> {
+  const uid = getPlayerUid();
+  if (room.hostUid !== uid) {
+    throw new Error('Only the room host can pick the next lot.');
+  }
+  if (player && (player.status !== 'upcoming' || player.playerKey === room.currentLotId)) {
+    throw new Error('Only an upcoming item can be queued up next.');
+  }
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'rooms', room.id), {
+    nextLotId: player ? player.playerKey : null,
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(doc(db, 'rooms', room.id, 'events', makeEventId('next')), {
+    roomId: room.id,
+    eventType: 'system',
+    uid,
+    teamCode: null,
+    actorName: room.hostName,
+    playerName: player ? player.name : null,
+    amountLakhs: null,
+    message: player
+      ? `Host queued "${player.name}" as Up Next`
+      : 'Host cleared the Up Next selection',
+    createdAt: serverTimestamp(),
+  });
 
   try {
     await batch.commit();
@@ -1118,6 +1224,7 @@ export async function resetAuctionRoom(
   ops.push((b) =>
     b.update(doc(db, 'rooms', room.id), {
       status: 'waiting',
+      nextLotId: null,
       currentLotId: null,
       currentLotSnapshot: null,
       currentBidLakhs: 0,
@@ -1167,6 +1274,7 @@ export async function createRematchRoom(
     bidTimerSeconds: prevRoom.bidTimerSeconds,
     playingXiMaxOs: prevRoom.playingXiMaxOs,
     fillBots: prevRoom.fillBots,
+    randomOrder: prevRoom.randomOrder ?? true,
     hostName: hostName || prevRoom.hostName,
     hostTeamCode,
   });

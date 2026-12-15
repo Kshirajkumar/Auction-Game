@@ -227,7 +227,7 @@ async function createServer() {
       const [room, participants, players, history] = await Promise.all([
         fsGetDoc(cfg, `rooms/${roomId}`),
         fsListSubcollection(cfg, `rooms/${roomId}/participants`, 20),
-        fsListSubcollection(cfg, `rooms/${roomId}/players`, 400),
+        fsListSubcollection(cfg, `rooms/${roomId}/players`, 500),
         fsListSubcollection(cfg, `rooms/${roomId}/hostAiMessages`, 100),
       ]);
 
@@ -396,7 +396,7 @@ async function createServer() {
       const [room, participants, players] = await Promise.all([
         fsGetDoc(cfg, `rooms/${roomId}`),
         fsListSubcollection(cfg, `rooms/${roomId}/participants`, 20),
-        fsListSubcollection(cfg, `rooms/${roomId}/players`, 400),
+        fsListSubcollection(cfg, `rooms/${roomId}/players`, 500),
       ]);
 
       if (String(room.hostUid) !== hostUid) {

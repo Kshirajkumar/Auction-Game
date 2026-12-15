@@ -165,8 +165,53 @@ export function getTacticalTagsForMode(mode: RoomMode | undefined): TacticalTag[
   return mode === 'movies' ? MOVIE_TACTICAL_TAGS : TACTICAL_TAGS;
 }
 
+export interface SeatDisplayInfo {
+  code: TeamCode;
+  shortBadge: string;
+  label: string;
+  subLabel: string;
+  primaryColor: string;
+  badgeBg: string;
+}
+
+const STUDIO_NAMES: Record<TeamCode, { shortBadge: string; label: string; subLabel: string }> = {
+  MI: { shortBadge: 'S1', label: 'Apex Pictures', subLabel: 'Studio 01' },
+  CSK: { shortBadge: 'S2', label: 'Crown Studios', subLabel: 'Studio 02' },
+  RCB: { shortBadge: 'S3', label: 'Crimson Reel', subLabel: 'Studio 03' },
+  KKR: { shortBadge: 'S4', label: 'Noir Cinema', subLabel: 'Studio 04' },
+  DC: { shortBadge: 'S5', label: 'Skyline Films', subLabel: 'Studio 05' },
+  PBKS: { shortBadge: 'S6', label: 'Ruby Talkies', subLabel: 'Studio 06' },
+  RR: { shortBadge: 'S7', label: 'Velvet Frame', subLabel: 'Studio 07' },
+  SRH: { shortBadge: 'S8', label: 'Amber Motion', subLabel: 'Studio 08' },
+  GT: { shortBadge: 'S9', label: 'Titan Pictures', subLabel: 'Studio 09' },
+  LSG: { shortBadge: 'S10', label: 'Emerald Cut', subLabel: 'Studio 10' },
+};
+
+export function getSeatInfo(teamCode: TeamCode, mode: RoomMode | undefined): SeatDisplayInfo {
+  const f = FRANCHISE_MAP[teamCode];
+  if (mode === 'movies') {
+    const s = STUDIO_NAMES[teamCode];
+    return {
+      code: teamCode,
+      shortBadge: s.shortBadge,
+      label: s.label,
+      subLabel: s.subLabel,
+      primaryColor: f.primaryColor,
+      badgeBg: f.badgeBg,
+    };
+  }
+  return {
+    code: teamCode,
+    shortBadge: f.letter,
+    label: f.name,
+    subLabel: f.city,
+    primaryColor: f.primaryColor,
+    badgeBg: f.badgeBg,
+  };
+}
+
 export function getModeLabel(mode: RoomMode | undefined): string {
-  if (mode === 'movies') return 'Movies Auction (280+ Films)';
+  if (mode === 'movies') return 'Movies Auction (345+ Films)';
   if (mode === 'mini') return 'Mini Auction 2027';
   return 'Mega Auction';
 }

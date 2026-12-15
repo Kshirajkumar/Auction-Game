@@ -16,8 +16,8 @@ import {
   Wand2,
 } from 'lucide-react';
 import {
-  FRANCHISE_MAP,
   getRoleShortLabel,
+  getSeatInfo,
   getTacticalTagsForMode,
 } from '../data/iplData';
 import {
@@ -427,8 +427,10 @@ export function PlayingXIBuilder({
               }`}
             >
               <div className="flex items-center gap-2 min-w-0">
-                <FranchiseBadge teamCode={team.teamCode} size="xs" />
-                <span className="text-xs font-semibold text-white truncate">{team.teamCode}</span>
+                <FranchiseBadge teamCode={team.teamCode} mode={room.mode} size="xs" />
+                <span className="text-xs font-semibold text-white truncate">
+                  {getSeatInfo(team.teamCode, room.mode).shortBadge}
+                </span>
               </div>
               {team.xiConfirmed ? (
                 <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -543,10 +545,10 @@ export function PlayingXIBuilder({
                     }`}
                   >
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-semibold text-white truncate">{pl.name}</span>
+                      <div className="flex items-start gap-2">
+                        <span className="text-sm font-semibold text-white break-words leading-snug">{pl.name}</span>
                         {pl.isOverseas && (
-                          <Globe className="w-3.5 h-3.5 text-sky-400 shrink-0" aria-label="Overseas" />
+                          <Globe className="w-3.5 h-3.5 text-sky-400 shrink-0 mt-0.5" aria-label="Overseas" />
                         )}
                       </div>
                       <div className="text-[11px] text-[#8E9BB0] flex items-center gap-1.5 mt-0.5">
@@ -590,10 +592,10 @@ export function PlayingXIBuilder({
           <div className="lg:col-span-7 rounded-2xl bg-[#111622] border border-white/10 overflow-hidden">
             <div className="px-4 sm:px-5 py-4 border-b border-white/8 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
-                <FranchiseBadge teamCode={myParticipant.teamCode} size="sm" />
+                <FranchiseBadge teamCode={myParticipant.teamCode} mode={room.mode} size="sm" />
                 <div className="min-w-0">
                   <h3 className="text-sm font-semibold text-white truncate">
-                    {FRANCHISE_MAP[myParticipant.teamCode].name} — {isMovies ? 'Best 11 Lineup' : 'Playing XI'}
+                    {getSeatInfo(myParticipant.teamCode, room.mode).label} — {isMovies ? 'Best 11 Lineup' : 'Playing XI'}
                   </h3>
                   <div className="text-[11px] text-[#8E9BB0] flex items-center gap-2 font-mono-tabular">
                     <span className={xiEntries.length === targetXiCount ? 'text-emerald-400' : 'text-amber-400'}>
@@ -661,8 +663,8 @@ export function PlayingXIBuilder({
                           {idx + 1}
                         </span>
                         <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-sm font-semibold text-white truncate">{pl.name}</span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-sm font-semibold text-white break-words leading-snug">{pl.name}</span>
                             {pl.isOverseas && <Globe className="w-3.5 h-3.5 text-sky-400 shrink-0" />}
                             {entry.isCaptain && (
                               <span className="text-[10px] font-bold text-[#F5B82E] flex items-center gap-0.5 shrink-0">
@@ -681,7 +683,7 @@ export function PlayingXIBuilder({
                               </span>
                             )}
                           </div>
-                          <div className="text-[11px] text-[#8E9BB0] truncate">
+                          <div className="text-[11px] text-[#8E9BB0] break-words">
                             {getRoleShortLabel(room.mode, pl.role)} · {pl.stats?.specialty ?? pl.country}
                           </div>
                         </div>

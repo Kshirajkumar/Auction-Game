@@ -16,6 +16,8 @@
         "startingPurseLakhs": { "type": "integer" },
         "fillBots": { "type": "boolean" },
         "playingXiMaxOs": { "type": "integer" },
+        "randomOrder": { "type": "boolean" },
+        "nextLotId": { "type": "string", "maxLength": 128 },
         "hostUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "hostName": { "type": "string", "minLength": 1, "maxLength": 40 },
         "hostAiMessagesUsed": { "type": "integer" },

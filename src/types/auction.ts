@@ -134,6 +134,8 @@ export interface AuctionRoom {
   startingPurseLakhs: number;
   fillBots: boolean;
   playingXiMaxOs: number;
+  randomOrder?: boolean;
+  nextLotId?: string | null;
   hostUid: string;
   hostName: string;
   hostAiMessagesUsed: number;

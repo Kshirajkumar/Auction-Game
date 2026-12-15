@@ -5,19 +5,21 @@ import {
   ArrowRight,
   Bot,
   Check,
+  Clapperboard,
   Globe,
   Hash,
   Lock,
   Play,
   RefreshCw,
   ShieldCheck,
+  Shuffle,
   Trash2,
   Trophy,
   User as UserIcon,
   Users,
   X,
 } from 'lucide-react';
-import { FRANCHISES, FRANCHISE_MAP, getModeLabel } from '../data/iplData';
+import { FRANCHISES, FRANCHISE_MAP, getModeLabel, getSeatInfo } from '../data/iplData';
 import {
   createAuctionRoom,
   fetchPublicRooms,
@@ -47,15 +49,15 @@ export function LobbyView({
   onEnterRoom,
 }: LobbyViewProps) {
   const [activeTab, setActiveTab] = useState<'new' | 'my_rooms'>('new');
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [step, setStep] = useState<1 | 2>(1);
 
   const [displayName, setDisplayName] = useState<string>(() => getSavedDisplayName());
   const [selectedTeam, setSelectedTeam] = useState<TeamCode>('MI');
-  const [mode, setMode] = useState<RoomMode>('mega');
-  const [showMoreOptions, setShowMoreOptions] = useState(false);
+  const [mode, setMode] = useState<RoomMode>('movies');
   const [bidTimer, setBidTimer] = useState<number>(8);
   const [xiMaxOs, setXiMaxOs] = useState<number>(4);
   const [fillBots, setFillBots] = useState<boolean>(true);
+  const [randomOrder, setRandomOrder] = useState<boolean>(true);
   const [visibility, setVisibility] = useState<RoomVisibility>('public');
   const [playAction, setPlayAction] = useState<'host' | 'join_waiting'>('host');
 
@@ -67,6 +69,8 @@ export function LobbyView({
   const [liveRoomsError, setLiveRoomsError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const isMovies = mode === 'movies';
 
   const loadPublicRooms = async () => {
     setLoadingRooms(true);
@@ -88,7 +92,7 @@ export function LobbyView({
   const validateName = () => {
     const clean = displayName.trim();
     if (!clean) {
-      setErrorMsg('Enter your player name to continue.');
+      setErrorMsg('Enter your name to continue.');
       return null;
     }
     saveDisplayName(clean);
@@ -96,7 +100,7 @@ export function LobbyView({
     return clean;
   };
 
-  const handleJoinByCode = async (code: string, team: TeamCode) => {
+  const handleJoinByCode = async (code: string, team: TeamCode, autoAssignSeat = false) => {
     const cleanName = validateName();
     if (!cleanName) return;
 
@@ -107,6 +111,7 @@ export function LobbyView({
         roomCode: code,
         displayName: cleanName,
         teamCode: team,
+        autoAssignSeat,
       });
 
       saveRoomRef({
@@ -129,7 +134,7 @@ export function LobbyView({
   const handleStep1Next = () => {
     if (!validateName()) return;
     if (joinCodeInput.trim().length >= 4) {
-      handleJoinByCode(joinCodeInput.trim().toUpperCase(), selectedTeam);
+      handleJoinByCode(joinCodeInput.trim().toUpperCase(), selectedTeam, isMovies);
       return;
     }
     setStep(2);
@@ -151,6 +156,7 @@ export function LobbyView({
               roomCode: candidate.code,
               displayName: cleanName,
               teamCode: selectedTeam,
+              autoAssignSeat: mode === 'movies',
             });
             saveRoomRef({
               code: joined.code,
@@ -175,6 +181,7 @@ export function LobbyView({
         bidTimerSeconds: bidTimer,
         playingXiMaxOs: xiMaxOs,
         fillBots,
+        randomOrder,
         hostName: cleanName,
         hostTeamCode: selectedTeam,
       });
@@ -200,19 +207,21 @@ export function LobbyView({
 
   return (
     <div className="min-h-[100dvh] stadium-backdrop flex flex-col">
-      {/* 3-Zone Top Bar Contract — Mobile & Laptop Adapted */}
+      {/* 3-Zone Top Bar Contract */}
       <header className="sticky top-0 z-30 border-b border-white/8 bg-[#080B11]/90 backdrop-blur-md">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-3 sm:gap-6">
           <a
             href="/"
-            className="font-display text-xl sm:text-2xl font-extrabold tracking-tight text-white whitespace-nowrap shrink-0"
+            className="font-display text-xl sm:text-2xl font-extrabold tracking-tight text-white whitespace-nowrap shrink-0 flex items-center gap-2"
           >
-            IPL AUCTION <span className="text-[#F5B82E]">ARENA</span>
+            <span>
+              {isMovies ? 'MOVIE' : 'IPL'} AUCTION <span className="text-[#F5B82E]">ARENA</span>
+            </span>
           </a>
 
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-[#8E9BB0]">
             <a href="#features" className="hover:text-white transition-colors whitespace-nowrap shrink-0">
-              Features
+              Rules &amp; Features
             </a>
             <a href="#how-to-play" className="hover:text-white transition-colors whitespace-nowrap shrink-0">
               How to Play
@@ -238,7 +247,7 @@ export function LobbyView({
               }}
               className="md:hidden px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-[#181F30] border border-white/10 text-[#9AA6BA] hover:text-white whitespace-nowrap"
             >
-              Rooms
+              Rooms ({liveRooms.length})
             </button>
 
             {displayName.trim() ? (
@@ -254,72 +263,111 @@ export function LobbyView({
               >
                 <UserIcon className="w-3.5 h-3.5 text-[#F5B82E] shrink-0" />
                 <span className="max-w-[96px] sm:max-w-[140px] truncate">{displayName.trim()}</span>
-                <span className="text-[10px] text-[#8E9BB0] hidden sm:inline">· Change</span>
+                <span className="text-[10px] text-[#8E9BB0] hidden sm:inline">· Switch</span>
               </button>
             ) : (
               <span className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 whitespace-nowrap">
-                Instant Play
+                No Login Required
               </span>
             )}
           </div>
         </div>
       </header>
 
-      {/* Main Split Hero + Interactive Wizard */}
+      {/* Main Split Hero + Mode-First Room Wizard */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-5 sm:py-8 lg:py-12">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 lg:gap-12 items-start">
-          {/* Left Hero Column */}
-          <div className="lg:col-span-6 space-y-4 sm:space-y-6 lg:pt-4">
+          {/* Left Hero Column — Dynamically Adapts to Movies vs IPL */}
+          <div className="lg:col-span-6 space-y-4 sm:space-y-6 lg:pt-3">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] sm:text-xs text-[#8E9BB0]">
-              <span className="text-[#F5B82E] font-medium">2027 Broadcast Edition</span>
+              <span className="text-[#F5B82E] font-semibold">
+                {isMovies ? 'Cinema Bidding Edition' : '2027 Cricket Broadcast Edition'}
+              </span>
               <span aria-hidden="true">·</span>
               <span>Real-Time Multiplayer</span>
               <span aria-hidden="true">·</span>
-              <span>AI Squad Judging</span>
+              <span>{isMovies ? 'AI Box Office Judge' : 'AI Squad Judging'}</span>
             </div>
 
-            <h1 className="font-display text-3xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-white leading-[1.03] text-balance">
-              Command the IPL Auction Table{' '}
-              <span className="text-[#F5B82E]">With Friends</span>
-            </h1>
+            {isMovies ? (
+              <>
+                <h1 className="font-display text-3xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-white leading-[1.03] text-balance">
+                  Outbid Friends for Cinema&apos;s{' '}
+                  <span className="text-[#F5B82E]">Biggest Blockbusters</span>
+                </h1>
 
-            <p className="text-sm sm:text-base text-[#9AA6BA] leading-relaxed max-w-xl">
-              Outbid rival owners in real time across IPL Cricket (Mega &amp; Mini) or the new 280+ Film Movies Auction, build your Best 11 under strict caps, and let AI rank the winner.
-            </p>
+                <p className="text-sm sm:text-base text-[#9AA6BA] leading-relaxed max-w-xl">
+                  Enter your name and jump straight into a live 345+ film catalog spanning Marvel Studios, 1950s–90s Golden Era classics, and pan-Indian blockbusters—then curate your Best 11 slate for AI judging.
+                </p>
 
-            {/* Clean Typographic Metric Strip */}
-            <div className="grid grid-cols-3 gap-3 sm:gap-4 pt-2 border-t border-white/8">
-              <div>
-                <div className="font-mono-tabular text-xl sm:text-2xl font-bold text-white">3 Modes</div>
-                <div className="text-[11px] sm:text-xs text-[#8E9BB0]">Mega · Mini · Movies</div>
-              </div>
-              <div>
-                <div className="font-mono-tabular text-xl sm:text-2xl font-bold text-[#F5B82E]">280+</div>
-                <div className="text-[11px] sm:text-xs text-[#8E9BB0]">Marvel &amp; Indian Films</div>
-              </div>
-              <div>
-                <div className="font-mono-tabular text-xl sm:text-2xl font-bold text-emerald-400">8 Max</div>
-                <div className="text-[11px] sm:text-xs text-[#8E9BB0]">Overseas / Intl Cap</div>
-              </div>
-            </div>
+                <div className="grid grid-cols-3 gap-3 sm:gap-4 pt-3 border-t border-white/8">
+                  <div>
+                    <div className="font-mono-tabular text-xl sm:text-2xl font-bold text-white">349 Films</div>
+                    <div className="text-[11px] sm:text-xs text-[#8E9BB0]">Marvel · Old &amp; Pan-India</div>
+                  </div>
+                  <div>
+                    <div className="font-mono-tabular text-xl sm:text-2xl font-bold text-[#F5B82E]">₹6,500 Cr</div>
+                    <div className="text-[11px] sm:text-xs text-[#8E9BB0]">Min ₹250 Cr Base Bid</div>
+                  </div>
+                  <div>
+                    <div className="font-mono-tabular text-xl sm:text-2xl font-bold text-emerald-400">8 Max</div>
+                    <div className="text-[11px] sm:text-xs text-[#8E9BB0]">Marvel / Intl Cap</div>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <>
+                <h1 className="font-display text-3xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-white leading-[1.03] text-balance">
+                  Command the IPL Auction Table{' '}
+                  <span className="text-[#F5B82E]">With Friends</span>
+                </h1>
+
+                <p className="text-sm sm:text-base text-[#9AA6BA] leading-relaxed max-w-xl">
+                  Claim one of 10 official IPL franchises, outbid rival owners in Mega or Mini 2027 auctions, build your tactical Playing XI under overseas caps, and let AI rank the championship winner.
+                </p>
+
+                <div className="grid grid-cols-3 gap-3 sm:gap-4 pt-3 border-t border-white/8">
+                  <div>
+                    <div className="font-mono-tabular text-xl sm:text-2xl font-bold text-white">10 Teams</div>
+                    <div className="text-[11px] sm:text-xs text-[#8E9BB0]">Official IPL Franchises</div>
+                  </div>
+                  <div>
+                    <div className="font-mono-tabular text-xl sm:text-2xl font-bold text-[#F5B82E]">130+ Stars</div>
+                    <div className="text-[11px] sm:text-xs text-[#8E9BB0]">Ratings &amp; Career Stats</div>
+                  </div>
+                  <div>
+                    <div className="font-mono-tabular text-xl sm:text-2xl font-bold text-emerald-400">8 Max</div>
+                    <div className="text-[11px] sm:text-xs text-[#8E9BB0]">Overseas Buy Cap</div>
+                  </div>
+                </div>
+              </>
+            )}
 
             <div className="hidden lg:grid grid-cols-2 gap-3 pt-2">
               <div className="rounded-xl bg-[#111622]/90 border border-white/8 p-4">
-                <div className="text-sm font-semibold text-white mb-1">Real-Time Atomic Bidding</div>
+                <div className="text-sm font-semibold text-white mb-1">
+                  {isMovies ? 'Random Shuffle & Host Pick Next' : 'Real-Time Atomic Bidding'}
+                </div>
                 <p className="text-xs text-[#8E9BB0] leading-relaxed">
-                  Synchronized countdown clock, official IPL +5L to +50L increments, and live gavel audio cues.
+                  {isMovies
+                    ? 'Catalog shuffles automatically after every sale by default, and hosts can hand-pick any title to come Up Next.'
+                    : 'Synchronized countdown clock, official IPL +5L to +50L increments, and live gavel audio cues.'}
                 </p>
               </div>
               <div className="rounded-xl bg-[#111622]/90 border border-white/8 p-4">
-                <div className="text-sm font-semibold text-white mb-1">Playing XI &amp; AI Judge</div>
+                <div className="text-sm font-semibold text-white mb-1">
+                  {isMovies ? 'Best 11 Lineup & AI Verdict' : 'Playing XI & AI Judge'}
+                </div>
                 <p className="text-xs text-[#8E9BB0] leading-relaxed">
-                  Set batting order, Captain/VC tags, custom XI overseas limits, and run AI squad rankings.
+                  {isMovies
+                    ? 'Order your 11 acquired films with Headliner & slate tags before AI ranks box-office and acclaim scores.'
+                    : 'Set batting order, Captain/VC tags, custom XI overseas limits, and run AI squad rankings.'}
                 </p>
               </div>
             </div>
           </div>
 
-          {/* Right Interactive Room Wizard */}
+          {/* Right Interactive Mode-First Wizard */}
           <div id="setup-card" className="lg:col-span-6">
             <div className="rounded-2xl bg-[#111622] border border-white/10 shadow-2xl overflow-hidden">
               <div className="grid grid-cols-2 border-b border-white/8 bg-[#0C1019]">
@@ -368,52 +416,57 @@ export function LobbyView({
                   <div className="space-y-3">
                     {myRooms.length === 0 ? (
                       <div className="text-center py-10 text-sm text-[#8E9BB0]">
-                        You haven&apos;t joined any rooms yet. Enter your name to create a room or join with a code.
+                        You haven&apos;t joined any rooms yet. Select a game mode and enter your name to begin.
                       </div>
                     ) : (
-                      myRooms.map((rm) => (
-                        <div
-                          key={rm.code}
-                          className="flex items-center justify-between gap-3 rounded-xl bg-[#181F30] border border-white/8 px-3.5 sm:px-4 py-3"
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <FranchiseBadge teamCode={rm.teamCode} size="md" />
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-2">
-                                <span className="font-mono-tabular font-bold text-white text-sm">{rm.code}</span>
-                                <span className="text-xs text-[#8E9BB0]">{rm.mode.toUpperCase()}</span>
-                              </div>
-                              <div className="text-xs text-[#8E9BB0] truncate">
-                                {rm.displayName} · {FRANCHISE_MAP[rm.teamCode]?.city}
+                      myRooms.map((rm) => {
+                        const seat = getSeatInfo(rm.teamCode, rm.mode);
+                        return (
+                          <div
+                            key={rm.code}
+                            className="flex items-center justify-between gap-3 rounded-xl bg-[#181F30] border border-white/8 px-3.5 sm:px-4 py-3"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <FranchiseBadge teamCode={rm.teamCode} mode={rm.mode} size="md" />
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <span className="font-mono-tabular font-bold text-white text-sm">{rm.code}</span>
+                                  <span className="text-xs text-[#F5B82E] font-medium">
+                                    {rm.mode === 'movies' ? 'MOVIES' : rm.mode.toUpperCase()}
+                                  </span>
+                                </div>
+                                <div className="text-xs text-[#8E9BB0] truncate">
+                                  {rm.displayName} · {seat.label}
+                                </div>
                               </div>
                             </div>
+                            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  saveDisplayName(rm.displayName);
+                                  setDisplayName(rm.displayName);
+                                  onEnterRoom(rm.code, rm.teamCode, rm.playerId);
+                                }}
+                                className="px-3 sm:px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#F5B82E] text-[#080B11] hover:bg-[#f7c54f] transition-colors whitespace-nowrap"
+                              >
+                                Rejoin
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  removeRoomRef(rm.code);
+                                  setMyRooms(getSavedRooms());
+                                }}
+                                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-[#8E9BB0] hover:text-red-400 hover:bg-white/5 transition-colors"
+                                aria-label="Remove saved room"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
                           </div>
-                          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                saveDisplayName(rm.displayName);
-                                setDisplayName(rm.displayName);
-                                onEnterRoom(rm.code, rm.teamCode, rm.playerId);
-                              }}
-                              className="px-3 sm:px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#F5B82E] text-[#080B11] hover:bg-[#f7c54f] transition-colors whitespace-nowrap"
-                            >
-                              Rejoin
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                removeRoomRef(rm.code);
-                                setMyRooms(getSavedRooms());
-                              }}
-                              className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-[#8E9BB0] hover:text-red-400 hover:bg-white/5 transition-colors"
-                              aria-label="Remove saved room"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </div>
-                        </div>
-                      ))
+                        );
+                      })
                     )}
                   </div>
                 ) : (
@@ -427,56 +480,131 @@ export function LobbyView({
                         transition={{ duration: 0.16 }}
                         className="space-y-4 sm:space-y-5"
                       >
+                        {/* 1. MODE SELECTOR FIRST */}
                         <div>
-                          <label className="block text-xs font-medium text-[#8E9BB0] mb-1.5 sm:mb-2">
-                            Your owner name
+                          <div className="flex items-center justify-between mb-2">
+                            <label className="text-xs font-semibold text-white">1. Choose Game Mode</label>
+                            <span className="text-[11px] font-medium text-[#F5B82E]">
+                              {isMovies ? 'Cinema Catalog' : 'IPL Cricket'}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-3 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setMode('movies')}
+                              className={`rounded-xl p-2.5 sm:p-3 border text-left transition-all ${
+                                mode === 'movies'
+                                  ? 'bg-[#181F30] border-[#F5B82E] ring-1 ring-[#F5B82E]/40'
+                                  : 'bg-[#0C1019] border-white/8 hover:border-white/20'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="text-xs sm:text-sm font-bold text-white">Movies</span>
+                                <Clapperboard className={`w-3.5 h-3.5 shrink-0 ${mode === 'movies' ? 'text-[#F5B82E]' : 'text-[#8E9BB0]'}`} />
+                              </div>
+                              <div className="text-[10px] sm:text-[11px] text-[#8E9BB0] mt-1 leading-tight">
+                                349 Films · ₹6,500 Cr
+                              </div>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => setMode('mega')}
+                              className={`rounded-xl p-2.5 sm:p-3 border text-left transition-all ${
+                                mode === 'mega'
+                                  ? 'bg-[#181F30] border-[#F5B82E] ring-1 ring-[#F5B82E]/40'
+                                  : 'bg-[#0C1019] border-white/8 hover:border-white/20'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="text-xs sm:text-sm font-bold text-white">IPL Mega</span>
+                                {mode === 'mega' && <Check className="w-3.5 h-3.5 text-[#F5B82E] shrink-0" />}
+                              </div>
+                              <div className="text-[10px] sm:text-[11px] text-[#8E9BB0] mt-1 leading-tight">
+                                Fresh Pool · ₹120 Cr
+                              </div>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => setMode('mini')}
+                              className={`rounded-xl p-2.5 sm:p-3 border text-left transition-all ${
+                                mode === 'mini'
+                                  ? 'bg-[#181F30] border-[#F5B82E] ring-1 ring-[#F5B82E]/40'
+                                  : 'bg-[#0C1019] border-white/8 hover:border-white/20'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="text-xs sm:text-sm font-bold text-white">IPL Mini</span>
+                                {mode === 'mini' && <Check className="w-3.5 h-3.5 text-[#F5B82E] shrink-0" />}
+                              </div>
+                              <div className="text-[10px] sm:text-[11px] text-[#8E9BB0] mt-1 leading-tight">
+                                Retained Cores · ₹130 Cr
+                              </div>
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* 2. PLAYER / OWNER NAME */}
+                        <div>
+                          <label className="block text-xs font-semibold text-white mb-1.5 sm:mb-2">
+                            {isMovies ? '2. Enter your name' : '2. Your owner name'}
                           </label>
                           <input
                             type="text"
                             maxLength={28}
                             value={displayName}
                             onChange={(e) => setDisplayName(e.target.value)}
-                            placeholder="Enter your name (e.g. Kshiraj)"
+                            placeholder={isMovies ? 'Enter your name (e.g. Kshiraj)' : 'Enter your name (e.g. Kshiraj)'}
                             className="w-full h-11 px-3.5 sm:px-4 rounded-xl bg-[#080B11] border border-white/12 text-white placeholder-[#5B677D] text-sm focus:outline-none focus:border-[#F5B82E]"
                           />
                         </div>
 
-                        <div>
-                          <div className="flex items-center justify-between mb-2">
-                            <label className="text-xs font-medium text-[#8E9BB0]">Pick your franchise</label>
-                            <span className="text-xs font-medium text-[#F5B82E]">{selectedFranchise.name}</span>
-                          </div>
-                          <div className="grid grid-cols-5 gap-1.5 sm:gap-2.5">
-                            {FRANCHISES.map((team) => {
-                              const active = selectedTeam === team.code;
-                              return (
-                                <button
-                                  key={team.code}
-                                  type="button"
-                                  onClick={() => setSelectedTeam(team.code)}
-                                  className={`flex flex-col items-center gap-1 py-2 sm:py-2.5 px-1 rounded-xl border transition-all min-h-[60px] sm:min-h-[68px] ${
-                                    active
-                                      ? 'bg-[#181F30] border-[#F5B82E] ring-1 ring-[#F5B82E]/50'
-                                      : 'bg-[#0C1019] border-white/6 hover:border-white/20'
-                                  }`}
-                                >
-                                  <FranchiseBadge teamCode={team.code} size="sm" />
-                                  <span
-                                    className={`text-[10px] sm:text-[11px] font-medium truncate max-w-full ${
-                                      active ? 'text-white' : 'text-[#8E9BB0]'
+                        {/* 3. IPL FRANCHISE PICKER — ONLY SHOWN IN IPL MODES */}
+                        {!isMovies ? (
+                          <div>
+                            <div className="flex items-center justify-between mb-2">
+                              <label className="text-xs font-semibold text-white">3. Pick your IPL franchise</label>
+                              <span className="text-xs font-medium text-[#F5B82E]">{selectedFranchise.name}</span>
+                            </div>
+                            <div className="grid grid-cols-5 gap-1.5 sm:gap-2.5">
+                              {FRANCHISES.map((team) => {
+                                const active = selectedTeam === team.code;
+                                return (
+                                  <button
+                                    key={team.code}
+                                    type="button"
+                                    onClick={() => setSelectedTeam(team.code)}
+                                    className={`flex flex-col items-center gap-1 py-2 sm:py-2.5 px-1 rounded-xl border transition-all min-h-[60px] sm:min-h-[68px] ${
+                                      active
+                                        ? 'bg-[#181F30] border-[#F5B82E] ring-1 ring-[#F5B82E]/50'
+                                        : 'bg-[#0C1019] border-white/6 hover:border-white/20'
                                     }`}
                                   >
-                                    {team.city}
-                                  </span>
-                                </button>
-                              );
-                            })}
+                                    <FranchiseBadge teamCode={team.code} size="sm" />
+                                    <span
+                                      className={`text-[10px] sm:text-[11px] font-medium truncate max-w-full ${
+                                        active ? 'text-white' : 'text-[#8E9BB0]'
+                                      }`}
+                                    >
+                                      {team.city}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
                           </div>
-                        </div>
+                        ) : (
+                          <div className="rounded-xl bg-[#0C1019] border border-white/8 px-3.5 py-3 text-xs text-[#9AA6BA] leading-relaxed">
+                            <span className="text-white font-semibold">Studio Seating:</span> No team grid needed—you&apos;ll automatically take the next open studio bidder seat with a{' '}
+                            <span className="text-emerald-400 font-mono-tabular font-semibold">₹6,500 Cr</span> purse.
+                          </div>
+                        )}
 
+                        {/* OPTIONAL INVITE CODE */}
                         <div>
-                          <label className="block text-xs font-medium text-[#8E9BB0] mb-1.5 sm:mb-2">
-                            Have an invite code? (Leave blank to create or browse)
+                          <label className="block text-xs font-medium text-[#8E9BB0] mb-1.5">
+                            Have a room code? (Leave blank to create or browse)
                           </label>
                           <div className="relative">
                             <Hash className="w-4 h-4 text-[#5B677D] absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -505,7 +633,7 @@ export function LobbyView({
                               </>
                             ) : (
                               <>
-                                Next: Pick the Auction
+                                Next: Room Settings
                                 <ArrowRight className="w-4 h-4" />
                               </>
                             )}
@@ -546,180 +674,9 @@ export function LobbyView({
                             Back
                           </button>
                           <div className="flex items-center gap-2 text-xs text-[#8E9BB0]">
-                            <FranchiseBadge teamCode={selectedTeam} size="xs" />
+                            <span className="text-[#F5B82E] font-semibold">{getModeLabel(mode)}</span>
+                            <span aria-hidden="true">·</span>
                             <span className="text-white font-medium truncate max-w-[120px]">{displayName}</span>
-                            <span aria-hidden="true">·</span>
-                            <span>{selectedFranchise.city}</span>
-                          </div>
-                        </div>
-
-                        <div>
-                          <div className="text-sm font-semibold text-white mb-3">Pick the auction format</div>
-                          <div className="space-y-3">
-                            <button
-                              type="button"
-                              onClick={() => setMode('mini')}
-                              className={`w-full text-left rounded-xl p-3.5 sm:p-4 border transition-all flex items-center justify-between gap-3 ${
-                                mode === 'mini'
-                                  ? 'bg-[#181F30] border-[#F5B82E] ring-1 ring-[#F5B82E]/40'
-                                  : 'bg-[#0C1019] border-white/8 hover:border-white/20'
-                              }`}
-                            >
-                              <div>
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className="font-semibold text-white text-sm">Mini Auction 2027</span>
-                                  <span className="text-[11px] font-medium text-[#F5B82E]">Official Retentions</span>
-                                </div>
-                                <p className="text-xs text-[#8E9BB0] mt-1">
-                                  Teams keep their real retained core players.
-                                </p>
-                                <div className="text-xs text-emerald-400 font-mono-tabular mt-1.5">
-                                  ₹130 Cr base purse · Retained cores deducted
-                                </div>
-                              </div>
-                              {mode === 'mini' && <Check className="w-5 h-5 text-[#F5B82E] shrink-0" />}
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => setMode('mega')}
-                              className={`w-full text-left rounded-xl p-3.5 sm:p-4 border transition-all flex items-center justify-between gap-3 ${
-                                mode === 'mega'
-                                  ? 'bg-[#181F30] border-[#F5B82E] ring-1 ring-[#F5B82E]/40'
-                                  : 'bg-[#0C1019] border-white/8 hover:border-white/20'
-                              }`}
-                            >
-                              <div>
-                                <div className="font-semibold text-white text-sm">Mega Auction</div>
-                                <p className="text-xs text-[#8E9BB0] mt-1">
-                                  Every franchise starts fresh with zero players.
-                                </p>
-                                <div className="text-xs text-emerald-400 font-mono-tabular mt-1.5">
-                                  ₹120 Cr purse · Full 130+ player pool
-                                </div>
-                              </div>
-                              {mode === 'mega' && <Check className="w-5 h-5 text-[#F5B82E] shrink-0" />}
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => setMode('movies')}
-                              className={`w-full text-left rounded-xl p-3.5 sm:p-4 border transition-all flex items-center justify-between gap-3 ${
-                                mode === 'movies'
-                                  ? 'bg-[#181F30] border-[#F5B82E] ring-1 ring-[#F5B82E]/40'
-                                  : 'bg-[#0C1019] border-white/8 hover:border-white/20'
-                              }`}
-                            >
-                              <div>
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className="font-semibold text-white text-sm">Movies Auction Edition</span>
-                                  <span className="text-[11px] font-medium text-sky-400">280+ Films · High Purse</span>
-                                </div>
-                                <p className="text-xs text-[#8E9BB0] mt-1">
-                                  Bid on every Marvel film &amp; pan-Indian blockbusters across Bollywood, Tollywood, Kollywood &amp; more.
-                                </p>
-                                <div className="text-xs text-emerald-400 font-mono-tabular mt-1.5">
-                                  ₹6,500 Cr purse · Min ₹250 Cr per movie · Max 8 Marvel/Intl
-                                </div>
-                              </div>
-                              {mode === 'movies' && <Check className="w-5 h-5 text-[#F5B82E] shrink-0" />}
-                            </button>
-                          </div>
-                        </div>
-
-                        <div>
-                          <button
-                            type="button"
-                            onClick={() => setShowMoreOptions((v) => !v)}
-                            className="w-full py-2 text-xs font-medium text-[#8E9BB0] hover:text-white transition-colors"
-                          >
-                            {showMoreOptions ? 'Hide match & Playing XI options ▲' : 'Show match & Playing XI options ▼'}
-                          </button>
-
-                          {showMoreOptions && (
-                            <div className="mt-2 rounded-xl bg-[#0C1019] border border-white/8 p-3.5 sm:p-4 space-y-4">
-                              <div className="flex flex-wrap items-center justify-between gap-3">
-                                <div>
-                                  <div className="text-xs font-semibold text-white">Bid Timer</div>
-                                  <div className="text-[11px] text-[#8E9BB0]">Countdown per bid</div>
-                                </div>
-                                <div className="flex items-center gap-1 bg-[#181F30] p-1 rounded-lg">
-                                  {[5, 8, 10, 15].map((sec) => (
-                                    <button
-                                      key={sec}
-                                      type="button"
-                                      onClick={() => setBidTimer(sec)}
-                                      className={`px-2.5 py-1 rounded-md text-xs font-mono-tabular font-medium transition-colors ${
-                                        bidTimer === sec
-                                          ? 'bg-[#F5B82E] text-[#080B11]'
-                                          : 'text-[#8E9BB0] hover:text-white'
-                                      }`}
-                                    >
-                                      {sec}s
-                                    </button>
-                                  ))}
-                                </div>
-                              </div>
-
-                              <div className="flex flex-wrap items-center justify-between gap-3">
-                                <div>
-                                  <div className="text-xs font-semibold text-white">Playing XI Overseas Cap</div>
-                                  <div className="text-[11px] text-[#8E9BB0]">Max OS allowed in final XI</div>
-                                </div>
-                                <div className="flex items-center gap-1 bg-[#181F30] p-1 rounded-lg">
-                                  {[2, 3, 4, 5, 6, 8].map((osCap) => (
-                                    <button
-                                      key={osCap}
-                                      type="button"
-                                      onClick={() => setXiMaxOs(osCap)}
-                                      className={`px-2 py-1 rounded-md text-xs font-mono-tabular font-medium transition-colors ${
-                                        xiMaxOs === osCap
-                                          ? 'bg-[#F5B82E] text-[#080B11]'
-                                          : 'text-[#8E9BB0] hover:text-white'
-                                      }`}
-                                    >
-                                      {osCap}
-                                    </button>
-                                  ))}
-                                </div>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => setStep(3)}
-                          className="w-full h-12 rounded-xl bg-[#F5B82E] text-[#080B11] font-semibold text-sm flex items-center justify-center gap-2 hover:bg-[#f7c54f] transition-colors"
-                        >
-                          Continue to Room Setup
-                          <ArrowRight className="w-4 h-4" />
-                        </button>
-                      </motion.div>
-                    )}
-
-                    {step === 3 && (
-                      <motion.div
-                        key="step3"
-                        initial={{ opacity: 0, x: 12 }}
-                        animate={{ opacity: 1, x: 0 }}
-                        exit={{ opacity: 0, x: -12 }}
-                        transition={{ duration: 0.16 }}
-                        className="space-y-4 sm:space-y-5"
-                      >
-                        <div className="flex items-center justify-between">
-                          <button
-                            type="button"
-                            onClick={() => setStep(2)}
-                            className="inline-flex items-center gap-1.5 text-xs font-medium text-[#8E9BB0] hover:text-white min-h-[36px]"
-                          >
-                            <ArrowLeft className="w-4 h-4" />
-                            Back
-                          </button>
-                          <div className="flex items-center gap-2 text-xs text-[#8E9BB0]">
-                            <span>{getModeLabel(mode)}</span>
-                            <span aria-hidden="true">·</span>
-                            <span className="text-white">{selectedFranchise.city}</span>
                           </div>
                         </div>
 
@@ -762,29 +719,11 @@ export function LobbyView({
 
                         <div>
                           <div className="text-xs font-medium text-[#8E9BB0] mb-2">How do you want to play?</div>
-                          <div className="space-y-2.5">
-                            <button
-                              type="button"
-                              onClick={() => setPlayAction('join_waiting')}
-                              className={`w-full rounded-xl p-3.5 border text-left transition-all flex items-center justify-between gap-2 ${
-                                playAction === 'join_waiting'
-                                  ? 'bg-[#181F30] border-[#F5B82E]'
-                                  : 'bg-[#0C1019] border-white/8 hover:border-white/20'
-                              }`}
-                            >
-                              <div>
-                                <div className="text-sm font-semibold text-white">Join a room that is waiting</div>
-                                <div className="text-[11px] text-[#8E9BB0] mt-0.5">
-                                  Joins an open public room or starts one if none match
-                                </div>
-                              </div>
-                              {playAction === 'join_waiting' && <Check className="w-4 h-4 text-[#F5B82E] shrink-0" />}
-                            </button>
-
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                             <button
                               type="button"
                               onClick={() => setPlayAction('host')}
-                              className={`w-full rounded-xl p-3.5 border text-left transition-all flex items-center justify-between gap-2 ${
+                              className={`rounded-xl p-3.5 border text-left transition-all flex items-start justify-between gap-2 ${
                                 playAction === 'host'
                                   ? 'bg-[#181F30] border-[#F5B82E]'
                                   : 'bg-[#0C1019] border-white/8 hover:border-white/20'
@@ -793,12 +732,106 @@ export function LobbyView({
                               <div>
                                 <div className="text-sm font-semibold text-white">Start my own room</div>
                                 <div className="text-[11px] text-[#8E9BB0] mt-0.5">
-                                  You are the Host · AI Strategist &amp; rules control unlocked
+                                  Host controls · Pick Up Next &amp; AI Judge
                                 </div>
                               </div>
-                              {playAction === 'host' && <Check className="w-4 h-4 text-[#F5B82E] shrink-0" />}
+                              {playAction === 'host' && <Check className="w-4 h-4 text-[#F5B82E] shrink-0 mt-0.5" />}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => setPlayAction('join_waiting')}
+                              className={`rounded-xl p-3.5 border text-left transition-all flex items-start justify-between gap-2 ${
+                                playAction === 'join_waiting'
+                                  ? 'bg-[#181F30] border-[#F5B82E]'
+                                  : 'bg-[#0C1019] border-white/8 hover:border-white/20'
+                              }`}
+                            >
+                              <div>
+                                <div className="text-sm font-semibold text-white">Join waiting room</div>
+                                <div className="text-[11px] text-[#8E9BB0] mt-0.5">
+                                  Joins open match or starts one
+                                </div>
+                              </div>
+                              {playAction === 'join_waiting' && <Check className="w-4 h-4 text-[#F5B82E] shrink-0 mt-0.5" />}
                             </button>
                           </div>
+                        </div>
+
+                        {/* Timer & Best 11 Cap */}
+                        <div className="rounded-xl bg-[#0C1019] border border-white/8 p-3.5 sm:p-4 space-y-3.5">
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div>
+                              <div className="text-xs font-semibold text-white">Bid Timer</div>
+                              <div className="text-[11px] text-[#8E9BB0]">Countdown per bid</div>
+                            </div>
+                            <div className="flex items-center gap-1 bg-[#181F30] p-1 rounded-lg">
+                              {[5, 8, 10, 15].map((sec) => (
+                                <button
+                                  key={sec}
+                                  type="button"
+                                  onClick={() => setBidTimer(sec)}
+                                  className={`px-2.5 py-1 rounded-md text-xs font-mono-tabular font-medium transition-colors ${
+                                    bidTimer === sec
+                                      ? 'bg-[#F5B82E] text-[#080B11]'
+                                      : 'text-[#8E9BB0] hover:text-white'
+                                  }`}
+                                >
+                                  {sec}s
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/6">
+                            <div>
+                              <div className="text-xs font-semibold text-white">
+                                {isMovies ? 'Best 11 Intl/Marvel Cap' : 'Playing XI Overseas Cap'}
+                              </div>
+                              <div className="text-[11px] text-[#8E9BB0]">
+                                {isMovies ? 'Max Intl/Marvel allowed in final 11' : 'Max OS allowed in final XI'}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1 bg-[#181F30] p-1 rounded-lg">
+                              {[2, 3, 4, 5, 6, 8].map((osCap) => (
+                                <button
+                                  key={osCap}
+                                  type="button"
+                                  onClick={() => setXiMaxOs(osCap)}
+                                  className={`px-2 py-1 rounded-md text-xs font-mono-tabular font-medium transition-colors ${
+                                    xiMaxOs === osCap
+                                      ? 'bg-[#F5B82E] text-[#080B11]'
+                                      : 'text-[#8E9BB0] hover:text-white'
+                                  }`}
+                                >
+                                  {osCap}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => setRandomOrder((v) => !v)}
+                            className="w-full pt-2 border-t border-white/6 flex items-center justify-between gap-3 text-left"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <Shuffle className={`w-4 h-4 shrink-0 ${randomOrder ? 'text-[#F5B82E]' : 'text-[#8E9BB0]'}`} />
+                              <div className="min-w-0">
+                                <div className="text-xs font-semibold text-white">Random Shuffle Mode</div>
+                                <div className="text-[11px] text-[#8E9BB0]">
+                                  Keep shuffling pool after every sold/unsold lot
+                                </div>
+                              </div>
+                            </div>
+                            <span
+                              className={`text-xs font-semibold px-2.5 py-1 rounded-md shrink-0 ${
+                                randomOrder ? 'bg-[#F5B82E] text-[#080B11]' : 'bg-white/10 text-[#8E9BB0]'
+                              }`}
+                            >
+                              {randomOrder ? 'ON' : 'OFF'}
+                            </span>
+                          </button>
                         </div>
 
                         {playAction === 'host' && (
@@ -815,10 +848,12 @@ export function LobbyView({
                               <Bot className={`w-5 h-5 shrink-0 ${fillBots ? 'text-emerald-400' : 'text-[#8E9BB0]'}`} />
                               <div className="min-w-0">
                                 <div className="text-xs font-semibold text-white">
-                                  Fill Empty Franchise Seats with Practice Bots
+                                  {isMovies
+                                    ? 'Fill Empty Studio Seats with Practice Bots'
+                                    : 'Fill Empty Franchise Seats with Practice Bots'}
                                 </div>
                                 <div className="text-[11px] text-[#8E9BB0]">
-                                  Humans can still join &amp; claim any bot seat anytime
+                                  Friends can still join &amp; claim any bot seat anytime
                                 </div>
                               </div>
                             </div>
@@ -854,34 +889,46 @@ export function LobbyView({
           </div>
         </div>
 
-        {/* Features Section */}
+        {/* Features Section — Contextualized to Active Mode */}
         <section id="features" className="mt-12 sm:mt-16 pt-10 sm:pt-12 border-t border-white/8">
           <div className="mb-6 sm:mb-8">
-            <h2 className="font-display text-2xl sm:text-3xl font-bold text-white">Built for Authentic IPL Auctions</h2>
+            <h2 className="font-display text-2xl sm:text-3xl font-bold text-white">
+              {isMovies ? 'Built for High-Stakes Film Auctions' : 'Built for Authentic IPL Auctions'}
+            </h2>
             <p className="text-xs sm:text-sm text-[#8E9BB0] mt-1">
-              Every official rule, squad cap, and tactical phase synchronized in real time.
+              {isMovies
+                ? 'Every studio purse, shuffle rule, and AI box-office judging phase synchronized live.'
+                : 'Every official rule, squad cap, and tactical phase synchronized in real time.'}
             </p>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div className="rounded-2xl bg-[#111622] border border-white/8 p-5">
               <ShieldCheck className="w-6 h-6 text-[#F5B82E] mb-3" />
-              <h3 className="text-base font-semibold text-white">Strict 8-Overseas Buy Cap</h3>
+              <h3 className="text-base font-semibold text-white">
+                {isMovies ? 'Strict 8-Intl/Marvel Cap' : 'Strict 8-Overseas Buy Cap'}
+              </h3>
               <p className="text-xs text-[#8E9BB0] mt-1.5 leading-relaxed">
-                Franchises are automatically blocked from bidding on overseas players once 8 overseas signings are reached—and hosts configure the Playing XI overseas cap.
+                {isMovies
+                  ? 'Bidders are automatically capped at 8 Marvel/International films with ₹250 Cr minimum base valuations and a ₹6,500 Cr studio purse.'
+                  : 'Franchises are automatically blocked from bidding on overseas players once 8 overseas signings are reached—and hosts configure the Playing XI overseas cap.'}
               </p>
             </div>
             <div className="rounded-2xl bg-[#111622] border border-white/8 p-5">
-              <Users className="w-6 h-6 text-emerald-400 mb-3" />
-              <h3 className="text-base font-semibold text-white">Friends + Practice Bots</h3>
+              <Shuffle className="w-6 h-6 text-emerald-400 mb-3" />
+              <h3 className="text-base font-semibold text-white">Random Shuffle + Host Pick</h3>
               <p className="text-xs text-[#8E9BB0] mt-1.5 leading-relaxed">
-                Play with up to 10 real friends via shareable links, or turn on smart Practice Bots to simulate full 10-team bidding wars solo.
+                Random Shuffle Mode keeps the pool unpredictable after every hammer drop, while the Host can queue any upcoming title to appear Up Next.
               </p>
             </div>
             <div className="rounded-2xl bg-[#111622] border border-white/8 p-5">
               <Trophy className="w-6 h-6 text-sky-400 mb-3" />
-              <h3 className="text-base font-semibold text-white">Playing XI &amp; AI Rankings</h3>
+              <h3 className="text-base font-semibold text-white">
+                {isMovies ? 'Best 11 Slate & AI Rankings' : 'Playing XI & AI Rankings'}
+              </h3>
               <p className="text-xs text-[#8E9BB0] mt-1.5 leading-relaxed">
-                When the host clicks Finish Auction, every team picks its best 11 with batting order &amp; tactical tags before AI scores and ranks the championship winner.
+                {isMovies
+                  ? 'When the host clicks Finish Auction, every studio orders its Best 11 movies with tactical tags before AI scores and crowns the #1 slate.'
+                  : 'When the host clicks Finish Auction, every team picks its best 11 with batting order & tactical tags before AI scores and ranks the championship winner.'}
               </p>
             </div>
           </div>
@@ -892,24 +939,32 @@ export function LobbyView({
           <h2 className="font-display text-2xl sm:text-3xl font-bold text-white mb-6">How It Works</h2>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             <div>
-              <div className="text-xs font-mono-tabular text-[#F5B82E] mb-1">01. Create or Join</div>
-              <h3 className="text-base font-semibold text-white">Claim Your Franchise</h3>
+              <div className="text-xs font-mono-tabular text-[#F5B82E] mb-1">01. Pick Mode &amp; Enter Name</div>
+              <h3 className="text-base font-semibold text-white">
+                {isMovies ? 'Join with Name Only' : 'Claim Your Franchise'}
+              </h3>
               <p className="text-xs text-[#8E9BB0] mt-1 leading-relaxed">
-                Pick one of 10 IPL teams, choose Mega or Mini Auction, and share your room code.
+                {isMovies
+                  ? 'Choose Movies mode, type your name, and start or join a live studio room in seconds.'
+                  : 'Pick one of 10 IPL teams, choose Mega or Mini Auction, and share your room code.'}
               </p>
             </div>
             <div>
               <div className="text-xs font-mono-tabular text-[#F5B82E] mb-1">02. Outbid Rivals</div>
-              <h3 className="text-base font-semibold text-white">Manage Purse &amp; OS Cap</h3>
+              <h3 className="text-base font-semibold text-white">Manage Purse &amp; Caps</h3>
               <p className="text-xs text-[#8E9BB0] mt-1 leading-relaxed">
-                Bid before the gavel timer hits zero with official +5L to +50L increments while keeping purse for a full XI.
+                {isMovies
+                  ? 'Bid before the countdown ends across 349 Marvel, Golden Era, and Pan-India classics without blowing your ₹6,500 Cr budget.'
+                  : 'Bid before the gavel timer hits zero with official +5L to +50L increments while keeping purse for a full XI.'}
               </p>
             </div>
             <div>
-              <div className="text-xs font-mono-tabular text-[#F5B82E] mb-1">03. Confirm XI &amp; Win</div>
-              <h3 className="text-base font-semibold text-white">AI Championship Verdict</h3>
+              <div className="text-xs font-mono-tabular text-[#F5B82E] mb-1">03. Confirm Best 11 &amp; Win</div>
+              <h3 className="text-base font-semibold text-white">AI Verdict &amp; Leaderboard</h3>
               <p className="text-xs text-[#8E9BB0] mt-1 leading-relaxed">
-                Draft your Playing XI, assign Captain, VC, and role tags, and let the AI panel crown the #1 squad.
+                {isMovies
+                  ? 'Draft your Best 11 Movie Lineup with Headliner & genre tags and let AI crown the strongest box-office slate.'
+                  : 'Draft your Playing XI, assign Captain, VC, and role tags, and let the AI panel crown the #1 squad.'}
               </p>
             </div>
           </div>
@@ -923,7 +978,7 @@ export function LobbyView({
             <div className="flex items-center justify-between px-5 py-4 border-b border-white/8">
               <div>
                 <h3 className="text-base font-semibold text-white">Live Public Rooms</h3>
-                <p className="text-xs text-[#8E9BB0]">Jump into an open auction room as {selectedFranchise.city}</p>
+                <p className="text-xs text-[#8E9BB0]">Jump into any open Movies or IPL auction room</p>
               </div>
               <div className="flex items-center gap-2">
                 <button
@@ -949,7 +1004,7 @@ export function LobbyView({
               {!displayName.trim() && (
                 <div className="rounded-xl bg-[#0C1019] border border-[#F5B82E]/30 p-3 space-y-1.5">
                   <label className="block text-[11px] font-medium text-[#F5B82E]">
-                    Enter your player name first to join a room
+                    Enter your name first to join a room
                   </label>
                   <input
                     type="text"
@@ -971,38 +1026,41 @@ export function LobbyView({
                   No public rooms are open right now. Create your own room to kick off an auction!
                 </div>
               ) : (
-                liveRooms.map((room) => (
-                  <div
-                    key={room.id}
-                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl bg-[#181F30] border border-white/8 p-4"
-                  >
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono-tabular font-bold text-white text-sm">{room.code}</span>
-                        <span className="text-xs text-[#F5B82E] font-medium">
-                          {room.mode.toUpperCase()}
-                        </span>
-                        <span className="text-xs text-[#8E9BB0]">·</span>
-                        <span className="text-xs text-emerald-400 font-medium capitalize">{room.status}</span>
-                      </div>
-                      <div className="text-xs text-[#8E9BB0] mt-1">
-                        {room.humanCount}/10 Human Owners · {room.bidTimerSeconds}s timer · Host: {room.hostName}
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      disabled={submitting || !displayName.trim()}
-                      onClick={() => {
-                        setShowLiveModal(false);
-                        handleJoinByCode(room.code, selectedTeam);
-                      }}
-                      className="w-full sm:w-auto px-4 py-2 rounded-lg text-xs font-semibold bg-[#F5B82E] text-[#080B11] hover:bg-[#f7c54f] disabled:opacity-40 whitespace-nowrap"
+                liveRooms.map((room) => {
+                  const roomIsMovies = room.mode === 'movies';
+                  return (
+                    <div
+                      key={room.id}
+                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl bg-[#181F30] border border-white/8 p-4"
                     >
-                      {room.isMember ? 'Rejoin Room' : `Join as ${selectedTeam}`}
-                    </button>
-                  </div>
-                ))
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono-tabular font-bold text-white text-sm">{room.code}</span>
+                          <span className="text-xs text-[#F5B82E] font-medium">
+                            {roomIsMovies ? 'MOVIES' : room.mode.toUpperCase()}
+                          </span>
+                          <span className="text-xs text-[#8E9BB0]">·</span>
+                          <span className="text-xs text-emerald-400 font-medium capitalize">{room.status}</span>
+                        </div>
+                        <div className="text-xs text-[#8E9BB0] mt-1">
+                          {room.humanCount}/10 Players · {room.bidTimerSeconds}s timer · Host: {room.hostName}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={submitting || !displayName.trim()}
+                        onClick={() => {
+                          setShowLiveModal(false);
+                          handleJoinByCode(room.code, selectedTeam, roomIsMovies);
+                        }}
+                        className="w-full sm:w-auto px-4 py-2 rounded-lg text-xs font-semibold bg-[#F5B82E] text-[#080B11] hover:bg-[#f7c54f] disabled:opacity-40 whitespace-nowrap"
+                      >
+                        {room.isMember ? 'Rejoin Room' : roomIsMovies ? 'Join Room' : `Join as ${selectedTeam}`}
+                      </button>
+                    </div>
+                  );
+                })
               )}
             </div>
           </div>
